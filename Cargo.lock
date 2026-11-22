@@ -139,6 +139,7 @@ version = "0.0.1"
 dependencies = [
  "rubi-core",
  "rubi-rules",
+ "serde_json",
  "sympy-extras-core",
 ]
 
@@ -146,8 +147,115 @@ dependencies = [
 name = "rubi-rules"
 version = "0.0.1"
 dependencies = [
+ "rubi-core",
+ "rubi-rules-base",
+ "rubi-rules-r1",
+ "rubi-rules-r2",
+ "rubi-rules-r3",
+ "rubi-rules-r4",
+ "rubi-rules-r5",
+ "rubi-rules-r6",
+ "rubi-rules-r7",
+ "rubi-rules-r8",
+ "rubi-rules-r9",
+]
+
+[[package]]
+name = "rubi-rules-base"
+version = "0.0.1"
+dependencies = [
  "omnimatch",
  "rubi-core",
+ "sympy-extras-core",
+]
+
+[[package]]
+name = "rubi-rules-r1"
+version = "0.0.1"
+dependencies = [
+ "omnimatch",
+ "rubi-core",
+ "rubi-rules-base",
+ "sympy-extras-core",
+]
+
+[[package]]
+name = "rubi-rules-r2"
+version = "0.0.1"
+dependencies = [
+ "omnimatch",
+ "rubi-core",
+ "rubi-rules-base",
+ "sympy-extras-core",
+]
+
+[[package]]
+name = "rubi-rules-r3"
+version = "0.0.1"
+dependencies = [
+ "omnimatch",
+ "rubi-core",
+ "rubi-rules-base",
+ "sympy-extras-core",
+]
+
+[[package]]
+name = "rubi-rules-r4"
+version = "0.0.1"
+dependencies = [
+ "omnimatch",
+ "rubi-core",
+ "rubi-rules-base",
+ "sympy-extras-core",
+]
+
+[[package]]
+name = "rubi-rules-r5"
+version = "0.0.1"
+dependencies = [
+ "omnimatch",
+ "rubi-core",
+ "rubi-rules-base",
+ "sympy-extras-core",
+]
+
+[[package]]
+name = "rubi-rules-r6"
+version = "0.0.1"
+dependencies = [
+ "omnimatch",
+ "rubi-core",
+ "rubi-rules-base",
+ "sympy-extras-core",
+]
+
+[[package]]
+name = "rubi-rules-r7"
+version = "0.0.1"
+dependencies = [
+ "omnimatch",
+ "rubi-core",
+ "rubi-rules-base",
+ "sympy-extras-core",
+]
+
+[[package]]
+name = "rubi-rules-r8"
+version = "0.0.1"
+dependencies = [
+ "omnimatch",
+ "rubi-core",
+ "rubi-rules-base",
+ "sympy-extras-core",
+]
+
+[[package]]
+name = "rubi-rules-r9"
+version = "0.0.1"
+dependencies = [
+ "omnimatch",
+ "rubi-core",
+ "rubi-rules-base",
  "sympy-extras-core",
 ]
 

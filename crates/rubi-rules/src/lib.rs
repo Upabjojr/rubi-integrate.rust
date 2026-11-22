@@ -4,10 +4,20 @@
 
 #![allow(clippy::all)]
 
-pub mod helpers;
-pub mod prelude;
-pub mod rules;
+pub use rubi_rules_base::{helpers, prelude};
 
+/// The rules, one module per Rubi rule file (each section is a crate).
+pub mod rules {
+    pub use rubi_rules_r1 as r_1_algebraic_functions;
+    pub use rubi_rules_r9 as r_9_miscellaneous;
+    pub use rubi_rules_r2 as r_2_exponentials;
+    pub use rubi_rules_r3 as r_3_logarithms;
+    pub use rubi_rules_r4 as r_4_trig_functions;
+    pub use rubi_rules_r5 as r_5_inverse_trig_functions;
+    pub use rubi_rules_r6 as r_6_hyperbolic_functions;
+    pub use rubi_rules_r7 as r_7_inverse_hyperbolic_functions;
+    pub use rubi_rules_r8 as r_8_special_functions;
+}
 
 /// Every rule, in Rubi's priority order.
 pub fn all_rules() -> Vec<&'static rubi_core::rule::Rule> {

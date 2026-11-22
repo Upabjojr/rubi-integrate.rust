@@ -30,12 +30,13 @@ If the rules do not integrate the integrand it comes back as `Int(f, x)`
 | `crates/rubi-core/src/integrate.rs` | the integrator |
 | `crates/rubi-core/src/utils/` | Rubi's utility functions, hand-ported, in the Python port's files: `constraints_wolfram.rs`, `constraints_rubi.rs`, `rubi_utils.rs`, `utility_functions.rs` (plus `base.rs`, the building blocks of the generated code) |
 | `crates/rubi-rules/src/rules/` | **generated** rule modules (DO NOT EDIT), in the Python port's `rules/` tree: `r_1_algebraic_functions/r_1_1_binomial_products/r_1_1_1_linear/r_1_1_1_1.rs`, ... |
-| `crates/rubi-rules/src/` | also generated: `lib.rs` (`all_rules()` in priority order), `helpers.rs`, `REPORT.md`; `prelude.rs` is hand-written |
+| `crates/rubi-rules/src/` | also generated: `lib.rs` (`all_rules()` in priority order), `base.rs`, `helpers.rs`, `REPORT.md`; `prelude.rs` is hand-written |
+| `crates/rubi-rules-sections/` | **generated** manifests: one crate per section (`rubi-rules-r1` … `r9`) whose root is that section's `mod.rs` in the rules tree, and `rubi-rules-base` (prelude, helpers) |
 | `crates/rubi-integrate` | the public crate: `rubi_integrate(f, x)` with all the rules, tests, `examples/integrate.rs` |
 
-The generated rules are their own crate so they can be compiled cheaply
-(opt-level 0/1, 256 codegen units, no debuginfo): a full build takes about 3
-minutes and 15 GB of memory.
+The generated rules are compiled cheaply (opt-level 0/1, no debuginfo), one
+crate per section so that the sections build in parallel (peak memory about
+7 GB).
 
 ## How it works
 
@@ -81,6 +82,18 @@ cargo test -p rubi-integrate
 cargo run -p rubi-integrate --example integrate -- "x*exp(x)" "1/(1 + x**2)"   # RUBI_TRACE=1 for the steps
 ```
 
+**Scorecard.** `tools/export_test_suite.py` exports the Rubi test suite
+(`../rubi-integration-test-suite`, 70k cases) once to
+`target/test-suite/cases.jsonl` (it only prints the cases; the mathematics is
+all sympy-extras-core's). Then
+
+```
+cargo run -p rubi-integrate --release --example scorecard -- --stride 20 --limit 3
+```
+
+integrates every 20th case and checks each result by differentiating it
+back numerically; `docs/scorecards/` keeps the results over time.
+
 To unblock rules: pick a function at the top of `rules/REPORT.md`, port it
 into `src/utils` (Rubi's definition is in
 `../Rubi/Rubi/IntegrationUtilityFunctions.m`; the Python port's
@@ -91,8 +104,9 @@ regenerate.
 
 6858 of Rubi's 7434 rules translate (all 200 modules `Rubi.m` loads; the
 live count and the missing functions are in `crates/rubi-rules/src/REPORT.md`).
-Not yet: the trig dispatch (`DeactivateTrig`/`ActivateTrig`, so `Int[Sin[x], x]`
-does not integrate), `MatchQ`, `ReplaceAll` and `Derivative` patterns. Several of
+The trig dispatch works (`DeactivateTrig`/`ActivateTrig`, with the core of
+`UnifyInertTrigFunction`; its 75 special cases and `FixInertTrigFunction` are
+not ported yet). Not yet: `MatchQ`, `ReplaceAll` and `Derivative` patterns. Several of
 Rubi's normalizers (`Simp`, `Dist`, `Rt`, `Subst`'s simplifications,
 `ExpandIntegrand`'s special cases) are first versions. They return
 mathematically equal values, but not yet Rubi's chosen forms.

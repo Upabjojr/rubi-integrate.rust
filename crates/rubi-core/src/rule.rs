@@ -68,8 +68,10 @@ impl Rule {
                             Err(_) => return false,
                         }
                     }
-                    // an error (an unported utility, a math error) refuses the rule
-                    check(&binds).unwrap_or(false)
+                    // an error (an unported utility, a math error) or a panic refuses the rule
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check(&binds)))
+                        .map(|r| r.unwrap_or(false))
+                        .unwrap_or(false)
                 })
                 .with_label(format!("{}:[{}]", self.module, self.number));
                 Arc::new(constraint) as Arc<dyn Constraint>

@@ -27,6 +27,10 @@ use crate::error::{RubiError, R};
 use crate::expr::{apply_undefined, from_replacement, sym, to_expr, undefined_name};
 use crate::rule::{Binds, Rule};
 
+/// The longest sum offered to the matcher as a whole (longer ones are
+/// integrated term by term).
+pub const MAX_SUM_TERMS: usize = 6;
+
 /// A set of rules and its many-to-one matcher.
 pub struct RuleSet {
     rules: Vec<&'static Rule>,
@@ -34,8 +38,17 @@ pub struct RuleSet {
 }
 
 impl RuleSet {
-    /// The rule set of the given rules, in priority order.
+    /// The rule set of the given rules, in priority order; as Mathematica
+    /// orders its definitions by specificity, the catch-all rules
+    /// (`Int[u_, x_Symbol] := ...`, e.g. the `DeactivateTrig` dispatch) go after
+    /// every other one, in their own order.
     pub fn new(rules: Vec<&'static Rule>) -> RuleSet {
+        let catch_all = |r: &&'static Rule| {
+            let p = (r.pattern)();
+            p.operands().first().is_some_and(|f| f.is_wildcard())
+        };
+        let (general, specific): (Vec<&'static Rule>, Vec<&'static Rule>) = rules.into_iter().partition(catch_all);
+        let rules: Vec<&'static Rule> = specific.into_iter().chain(general).collect();
         let mut matcher = ManyToOneMatcher::new();
         for (index, rule) in rules.iter().enumerate() {
             matcher.add_with_label(rule.omnimatch_pattern(), index);
@@ -123,12 +136,16 @@ pub struct Options {
     pub rules: &'static RuleSet,
     pub budget: usize,
     pub trace: bool,
+    /// Seconds for the whole run (cooperative: sympy-extras-core's
+    /// `timeout`, checked at every reduction step and in its long loops);
+    /// exceeding it is [`RubiError::Budget`].
+    pub time_limit: Option<f64>,
 }
 
 impl Options {
     /// The options of a run with `rules` (budget 50 000 steps, no trace).
     pub fn new(rules: &'static RuleSet) -> Options {
-        Options { rules, budget: 50_000, trace: false }
+        Options { rules, budget: 50_000, trace: false, time_limit: None }
     }
 }
 
@@ -154,7 +171,15 @@ pub fn rubi_integrate_with(f: &Basic, x: &Basic, options: Options) -> R<(Basic, 
         trace: if options.trace { Some(Vec::new()) } else { None },
     };
     STATE.with(|s| s.borrow_mut().push(state));
-    let result = int(&f, &xc);
+    let mut outcome: Option<R<Basic>> = None;
+    let timed = sympy_extras_core::timeout::attempt_within(options.time_limit, || {
+        outcome = Some(int(&f, &xc));
+        Ok(())
+    });
+    let result = match (timed, outcome) {
+        (Ok(Some(())), Some(r)) => r,
+        _ => Err(RubiError::Budget),
+    };
     let state = STATE.with(|s| s.borrow_mut().pop()).expect("integration state");
     let result = result?;
     let result = match back {
@@ -203,7 +228,7 @@ pub fn int(f: &Basic, x: &Basic) -> R<Basic> {
         s.steps += 1;
         s.steps > s.budget
     });
-    if over {
+    if over || sympy_extras_core::timeout::check().is_err() {
         return Err(RubiError::Budget);
     }
 
@@ -215,6 +240,15 @@ pub fn int(f: &Basic, x: &Basic) -> R<Basic> {
             let r = int(&core, x)?;
             return Ok(mul(&[mul(&free)?, r])?);
         }
+    }
+
+    // a long sum goes term by term at once: Rubi's rules for sums (product
+    // rule, quotient rule, ...) only fit a few terms, and matching a sum of
+    // hundreds of terms (an expanded polynomial) against the commutative
+    // patterns enumerates combinatorially many matchings
+    if f.is_add() && f.args().len() > MAX_SUM_TERMS {
+        let terms: Vec<Basic> = f.args().iter().map(|t| int(t, x)).collect::<R<_>>()?;
+        return Ok(sympy_extras_core::core::add::add(&terms)?);
     }
 
     with_state(|s| s.path.push(f.clone()));
@@ -264,7 +298,9 @@ fn reduce(f: &Basic, x: &Basic) -> R<Basic> {
     let mut fallback: Option<(Basic, String)> = None;
     for (index, binds) in matches {
         let rule = rules.rules[index];
-        match (rule.replacement)(&binds) {
+        let applied = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (rule.replacement)(&binds)))
+            .unwrap_or_else(|_| Err(RubiError::Type(format!("panic in {}", rule.label()))));
+        match applied {
             Ok(r) if is_clean(&r) => {
                 with_state(|s| record(s, f, rule.label(), Status::Accepted));
                 return Ok(r);

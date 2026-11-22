@@ -191,7 +191,7 @@ pub fn nonnumeric_factors(a: &[Basic]) -> R<Basic> {
 /// `u/y` free of `x` (its value), else `False`.
 pub fn divides(a: &[Basic]) -> R<Basic> {
     let (y, u, x) = (&a[0], &a[1], &a[2]);
-    let v = simplify_expr(&div(u, y)?)?;
+    let v = simplify_small(&div(u, y)?)?;
     Ok(if is_free(&v, x) { v } else { boolean(false) })
 }
 
@@ -247,7 +247,7 @@ pub fn expand_integrand(a: &[Basic]) -> R<Basic> {
 
 /// `Together` then `Simplify` (Rubi's `TogetherSimplify`).
 pub fn together_simplify(a: &[Basic]) -> R<Basic> {
-    simplify_expr(&together_expr(&a[0])?)
+    simplify_small(&together_expr(&a[0])?)
 }
 
 /// `Numer[u]` / `Denom[u]` (Rubi's `Numerator`/`Denominator`).
@@ -271,7 +271,7 @@ pub fn trinomial_degree(a: &[Basic]) -> R<Basic> {
 /// normalizes the signs of the leading terms; not yet).
 pub fn simplify_integrand(a: &[Basic]) -> R<Basic> {
     let u = &a[0];
-    let v = simplify_expr(u)?;
+    let v = simplify_small(u)?;
     Ok(if leaf_count_of(&v) <= leaf_count_of(u) { v } else { u.clone() })
 }
 
@@ -280,4 +280,156 @@ pub fn polynomial_divide(a: &[Basic]) -> R<Basic> {
     let q = crate::utils::polynomial_quotient(a)?;
     let r = crate::utils::polynomial_remainder(a)?;
     Ok(add(&[q, div(&r, &a[1])?])?)
+}
+
+// ─── trig activation (Rubi's inert trig functions) ──────────────────────────
+
+/// The inert (lowercase) trig heads and the active functions they stand for.
+pub const INERT_TRIG: &[(&str, sympy_extras_core::core::basic::Function)] = &[
+    ("sin", sympy_extras_core::core::basic::Function::Sin),
+    ("cos", sympy_extras_core::core::basic::Function::Cos),
+    ("tan", sympy_extras_core::core::basic::Function::Tan),
+    ("cot", sympy_extras_core::core::basic::Function::Cot),
+    ("sec", sympy_extras_core::core::basic::Function::Sec),
+    ("csc", sympy_extras_core::core::basic::Function::Csc),
+];
+
+/// `ActivateTrig[u]`: the inert `sin`, `cos`, ... of `u` made active.
+pub fn activate(u: &Basic) -> R<Basic> {
+    if u.args().is_empty() {
+        return Ok(u.clone());
+    }
+    let args: Vec<Basic> = u.args().iter().map(activate).collect::<R<_>>()?;
+    if let Some(name) = crate::expr::undefined_name(u) {
+        if let Some((_, f)) = INERT_TRIG.iter().find(|(n, _)| *n == name) {
+            return Ok(sympy_extras_core::functions::apply_function(*f, &args)?);
+        }
+        return Ok(crate::expr::apply_undefined(name, args));
+    }
+    if args.as_slice() == u.args() {
+        return Ok(u.clone());
+    }
+    Ok(sympy_extras_core::core::function::rebuild_evaluated(u, args)?)
+}
+
+pub fn activate_trig(a: &[Basic]) -> R<Basic> {
+    activate(&a[0])
+}
+
+/// `ReduceInertTrig[func, v]`: `func[v]` (Rubi also reduces a multiple of
+/// `Pi` in `v`; not yet).
+fn reduce_inert_trig(func: &str, v: Basic) -> Basic {
+    crate::expr::apply_undefined(func, vec![v])
+}
+
+/// `DeactivateTrig[u, x]`: the trig functions of linear arguments made inert
+/// (`sin`, ...), the hyperbolic ones as circular ones of `I` times their
+/// argument (`Sinh[v]` is `-I sin[I v]`, ...). Rubi's `FixInertTrigFunction`
+/// and `UnifyInertTrigFunction` normalizations are not ported yet.
+pub fn deactivate_trig(a: &[Basic]) -> R<Basic> {
+    unify_inert_trig(&deactivate(&a[0], &a[1])?)
+}
+
+fn has_inert(u: &Basic, name: &str) -> bool {
+    crate::expr::undefined_name(u) == Some(name) || u.args().iter().any(|v| has_inert(v, name))
+}
+
+/// The core of Rubi's `UnifyInertTrigFunction`: an integrand in the
+/// co-functions only is written in the functions the inert rules are for,
+/// `cos[v]` as `sin[v + Pi/2]`, `sec[v]` as `csc[v + Pi/2]`, `cot[v]` as
+/// `-tan[v + Pi/2]` (Rubi's 75 special cases are not ported yet).
+pub fn unify_inert_trig(u: &Basic) -> R<Basic> {
+    let mut u = u.clone();
+    for (co, to, sign) in [("cos", "sin", 1), ("sec", "csc", 1), ("cot", "tan", -1)] {
+        if has_inert(&u, co) && !has_inert(&u, to) {
+            u = shift_inert(&u, co, to, sign)?;
+        }
+    }
+    Ok(u)
+}
+
+fn shift_inert(u: &Basic, co: &str, to: &str, sign: i64) -> R<Basic> {
+    if u.args().is_empty() {
+        return Ok(u.clone());
+    }
+    let args: Vec<Basic> = u.args().iter().map(|v| shift_inert(v, co, to, sign)).collect::<R<_>>()?;
+    match crate::expr::undefined_name(u) {
+        Some(n) if n == co => {
+            let v = add(&[args[0].clone(), div(&Basic::pi(), &Basic::int(2))?])?;
+            Ok(mul(&[Basic::int(sign), crate::expr::apply_undefined(to, vec![v])])?)
+        }
+        Some(n) => Ok(crate::expr::apply_undefined(n, args)),
+        None if args.as_slice() == u.args() => Ok(u.clone()),
+        None => Ok(sympy_extras_core::core::function::rebuild_evaluated(u, args)?),
+    }
+}
+
+pub fn deactivate(u: &Basic, x: &Basic) -> R<Basic> {
+    use sympy_extras_core::core::basic::Function as F;
+    if u.args().is_empty() {
+        return Ok(u.clone());
+    }
+    if let Head::Function(f) = u.head() {
+        let arg = &u.args()[0];
+        let linear = u.args().len() == 1 && poly_degree(arg, x)? == Some(1);
+        if linear {
+            let circular = INERT_TRIG.iter().find(|(_, g)| g == f).map(|(n, _)| *n);
+            if let Some(name) = circular {
+                let v = expand_to_sum(&[arg.clone(), x.clone()])?;
+                return Ok(reduce_inert_trig(name, v));
+            }
+            let i = Basic::imaginary_unit();
+            let v = || expand_to_sum(&[mul(&[i.clone(), arg.clone()])?, x.clone()]);
+            let minus_i = mul(&[Basic::int(-1), i.clone()])?;
+            let hyperbolic = match f {
+                F::Sinh => Some((minus_i.clone(), "sin")),
+                F::Cosh => Some((Basic::one(), "cos")),
+                F::Tanh => Some((minus_i.clone(), "tan")),
+                F::Coth => Some((i.clone(), "cot")),
+                F::Sech => Some((Basic::one(), "sec")),
+                F::Csch => Some((i.clone(), "csc")),
+                _ => None,
+            };
+            if let Some((c, name)) = hyperbolic {
+                return Ok(mul(&[c, reduce_inert_trig(name, v()?)])?);
+            }
+        }
+    }
+    let args: Vec<Basic> = u.args().iter().map(|v| deactivate(v, x)).collect::<R<_>>()?;
+    if args.as_slice() == u.args() {
+        return Ok(u.clone());
+    }
+    if let Some(name) = crate::expr::undefined_name(u) {
+        return Ok(crate::expr::apply_undefined(name, args));
+    }
+    Ok(sympy_extras_core::core::function::rebuild_evaluated(u, args)?)
+}
+
+/// `ExpandTrig[u, x]` and `ExpandTrig[u, v, x]`.
+pub fn expand_trig(a: &[Basic]) -> R<Basic> {
+    if a.len() == 3 {
+        let w = expand_trig(&a[1..])?;
+        let z = activate(&a[0])?;
+        if w.is_add() {
+            let terms: Vec<Basic> = w.args().iter().map(|t| mul(&[z.clone(), t.clone()])).collect::<Result<_, _>>()?;
+            return Ok(add(&terms)?);
+        }
+        return Ok(mul(&[z, w])?);
+    }
+    activate(&expand_integrand(a)?)
+}
+
+/// `ExpandTrigReduce[u, x]`: `Expand[TrigReduce[u]]` (products and powers of
+/// sines and cosines as sums); `ExpandTrigReduce[u, v, x]`: `u` times that of `v`.
+pub fn expand_trig_reduce(a: &[Basic]) -> R<Basic> {
+    if a.len() == 3 {
+        let w = expand_trig_reduce(&a[1..])?;
+        if w.is_add() {
+            let terms: Vec<Basic> = w.args().iter().map(|t| mul(&[a[0].clone(), t.clone()])).collect::<Result<_, _>>()?;
+            return Ok(add(&terms)?);
+        }
+        return Ok(mul(&[a[0].clone(), w])?);
+    }
+    let reduced = sympy_extras_core::simplify::fu::sincos_to_sum(&activate(&a[0])?)?;
+    expand_expr(&reduced)
 }

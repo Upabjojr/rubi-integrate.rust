@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/rubi-core", "crates/rubi-rules", "crates/rubi-integrate", "crates/rubi-codegen"]
+members = ["crates/rubi-core", "crates/rubi-rules", "crates/rubi-rules-sections/*", "crates/rubi-integrate", "crates/rubi-codegen"]
 
 [workspace.package]
 version = "0.0.1"
@@ -21,13 +21,94 @@ opt-level = 1
 [profile.dev.package."*"]
 opt-level = 2
 
-# the generated rules: ~14 MB of Rust. Optimizing them costs far more memory
-# and time than it buys (they are mostly calls into rubi-core).
+# the generated rules (~17 MB of Rust, one crate per section, compiled in
+# parallel): optimizing them costs far more memory and time than it buys (they
+# are mostly calls into rubi-core)
 [profile.dev.package.rubi-rules]
 opt-level = 0
-codegen-units = 256
+codegen-units = 64
 debug = 0
 [profile.release.package.rubi-rules]
 opt-level = 1
-codegen-units = 256
+codegen-units = 64
+debug = 0
+[profile.dev.package.rubi-rules-base]
+opt-level = 0
+codegen-units = 64
+debug = 0
+[profile.release.package.rubi-rules-base]
+opt-level = 1
+codegen-units = 64
+debug = 0
+[profile.dev.package.rubi-rules-r1]
+opt-level = 0
+codegen-units = 64
+debug = 0
+[profile.release.package.rubi-rules-r1]
+opt-level = 1
+codegen-units = 64
+debug = 0
+[profile.dev.package.rubi-rules-r2]
+opt-level = 0
+codegen-units = 64
+debug = 0
+[profile.release.package.rubi-rules-r2]
+opt-level = 1
+codegen-units = 64
+debug = 0
+[profile.dev.package.rubi-rules-r3]
+opt-level = 0
+codegen-units = 64
+debug = 0
+[profile.release.package.rubi-rules-r3]
+opt-level = 1
+codegen-units = 64
+debug = 0
+[profile.dev.package.rubi-rules-r4]
+opt-level = 0
+codegen-units = 64
+debug = 0
+[profile.release.package.rubi-rules-r4]
+opt-level = 1
+codegen-units = 64
+debug = 0
+[profile.dev.package.rubi-rules-r5]
+opt-level = 0
+codegen-units = 64
+debug = 0
+[profile.release.package.rubi-rules-r5]
+opt-level = 1
+codegen-units = 64
+debug = 0
+[profile.dev.package.rubi-rules-r6]
+opt-level = 0
+codegen-units = 64
+debug = 0
+[profile.release.package.rubi-rules-r6]
+opt-level = 1
+codegen-units = 64
+debug = 0
+[profile.dev.package.rubi-rules-r7]
+opt-level = 0
+codegen-units = 64
+debug = 0
+[profile.release.package.rubi-rules-r7]
+opt-level = 1
+codegen-units = 64
+debug = 0
+[profile.dev.package.rubi-rules-r8]
+opt-level = 0
+codegen-units = 64
+debug = 0
+[profile.release.package.rubi-rules-r8]
+opt-level = 1
+codegen-units = 64
+debug = 0
+[profile.dev.package.rubi-rules-r9]
+opt-level = 0
+codegen-units = 64
+debug = 0
+[profile.release.package.rubi-rules-r9]
+opt-level = 1
+codegen-units = 64
 debug = 0

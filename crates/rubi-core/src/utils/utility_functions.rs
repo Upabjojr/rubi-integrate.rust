@@ -70,11 +70,54 @@ pub fn is_zero(u: &Basic) -> R<bool> {
     if matches!(u.head(), Head::BooleanTrue | Head::BooleanFalse | Head::Tuple) {
         return Ok(false);
     }
+    if numerically_nonzero(u) {
+        return Ok(false);
+    }
     let e = expand_expr(u)?;
     if e == Basic::zero() {
         return Ok(true);
     }
+    // `Simplify` is the expensive step (and not cooperative with the time
+    // limit): only on expressions of a modest size
+    if leaf_count_of(&e) > SIMPLIFY_LEAVES {
+        return Ok(false);
+    }
     Ok(simplify_expr(&e)? == Basic::zero())
+}
+
+/// The largest leaf count `Simplify` is tried on by the zero and sign tests.
+pub const SIMPLIFY_LEAVES: usize = 120;
+
+/// `Simplify[u]` when `u` is small enough, else `u`.
+pub fn simplify_small(u: &Basic) -> R<Basic> {
+    if u.args().is_empty() || leaf_count_of(u) > SIMPLIFY_LEAVES {
+        Ok(u.clone())
+    } else {
+        simplify_expr(u)
+    }
+}
+
+/// `u` has a reliable nonzero value at one of two generic points of its
+/// symbols (the Python port's `_provably_nonzero`): then `u` is not zero.
+pub fn numerically_nonzero(u: &Basic) -> bool {
+    if has_undefined(u) {
+        return false;
+    }
+    let mut syms: Vec<Basic> = u.free_symbols().into_iter().collect();
+    syms.sort_by(|p, q| p.compare(q).cmp(&0));
+    for (p, q) in [(7i64, 10i64), (13, 17)] {
+        let values: Vec<(Basic, Basic)> = syms
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s.clone(), Basic::from_rational(sympy_extras_core::numbers::rat(p + 3 * i as i64, q + i as i64))))
+            .collect();
+        if let Some((re, im)) = sympy_extras_core::numeric::reliable_complex(u, 15, &values) {
+            if (re * re + im * im).sqrt() > 1e-9 {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 pub fn eq(u: &Basic, v: &Basic) -> R<bool> {
@@ -98,7 +141,7 @@ pub fn eq(u: &Basic, v: &Basic) -> R<bool> {
 
 /// `u op v` decided (`None`: undecided, which Rubi's `GtQ` & co. take as false).
 pub fn order(u: &Basic, v: &Basic, accepted: &[i32]) -> R<bool> {
-    let simple = |e: &Basic| -> R<Basic> { if e.args().is_empty() { Ok(e.clone()) } else { simplify_expr(e) } };
+    let simple = |e: &Basic| -> R<Basic> { simplify_small(e) };
     let (u, v) = (simple(u)?, simple(v)?);
     Ok(compare(&u, &v, accepted)? == Some(true))
 }
@@ -195,12 +238,12 @@ pub fn together(a: &[Basic]) -> R<Basic> {
 
 /// `Simplify[u]`.
 pub fn simplify(a: &[Basic]) -> R<Basic> {
-    simplify_expr(&a[0])
+    simplify_small(&a[0])
 }
 
 /// `FullSimplify[u]`.
 pub fn full_simplify(a: &[Basic]) -> R<Basic> {
-    simplify_expr(&a[0])
+    simplify_small(&a[0])
 }
 
 /// `Cancel[u]`.
@@ -534,7 +577,7 @@ pub fn poly_div(p: &Basic, q: &Basic, x: &Basic) -> R<(Basic, Basic)> {
 }
 
 pub fn is_pos(u: &Basic) -> R<bool> {
-    let v = if u.args().is_empty() { u.clone() } else { simplify_expr(&together_expr(u)?)? };
+    let v = if u.args().is_empty() { u.clone() } else { simplify_small(&together_expr(u)?)? };
     pos_aux(&v)
 }
 
@@ -548,7 +591,7 @@ pub fn pos_aux(u: &Basic) -> R<bool> {
     if u.free_symbols().is_empty() && u.args().iter().all(|_| true) && !has_undefined(u) {
         // a numeric value
         let (re, im) = re_im(u)?;
-        let (re, im) = (simplify_expr(&re)?, simplify_expr(&im)?);
+        let (re, im) = (simplify_small(&re)?, simplify_small(&im)?);
         if is_zero(&re)? {
             if is_zero(&im)? {
                 return Ok(false);

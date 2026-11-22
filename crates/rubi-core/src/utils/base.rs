@@ -134,3 +134,13 @@ pub fn power(b: &Basic, e: &Basic) -> R<Basic> {
 pub fn rat(p: Basic, q: Basic) -> R<Basic> {
     Ok(sympy_extras_core::core::mul::div(&p, &q)?)
 }
+
+/// `Err` unless `a` has `n` arguments (a call Mathematica would leave
+/// unevaluated).
+pub fn arity(a: &[Basic], n: usize, name: &str) -> R<()> {
+    if a.len() == n {
+        Ok(())
+    } else {
+        Err(RubiError::Type(format!("{name} with {} arguments", a.len())))
+    }
+}

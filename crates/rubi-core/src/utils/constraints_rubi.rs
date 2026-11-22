@@ -79,11 +79,15 @@ pub fn half_integer_q(a: &[Basic]) -> R<Basic> {
 
 /// `EqQ[u, v]`: `u - v` is zero.
 pub fn eq_q(a: &[Basic]) -> R<Basic> {
+    // Rubi has `EqQ[u]` typos (for `EqQ[u, 0]`); Mathematica leaves them
+    // unevaluated, so the condition fails
+    arity(a, 2, "EqQ")?;
     b(eq(&a[0], &a[1])?)
 }
 
 /// `NeQ[u, v]`.
 pub fn ne_q(a: &[Basic]) -> R<Basic> {
+    arity(a, 2, "NeQ")?;
     b(!eq(&a[0], &a[1])?)
 }
 
@@ -415,4 +419,151 @@ pub fn simpler_sqrt_q(a: &[Basic]) -> R<Basic> {
         return b(lu < lv);
     }
     b(v.compare(u) > 0)
+}
+
+// ─── trig ───────────────────────────────────────────────────────────────────
+
+fn trig_or_hyperbolic_of_linear(u: &Basic, x: &Basic) -> R<Option<bool>> {
+    use sympy_extras_core::core::basic::Function as F;
+    const CIRC: &[F] = &[F::Sin, F::Cos, F::Tan, F::Cot, F::Sec, F::Csc];
+    const HYP: &[F] = &[F::Sinh, F::Cosh, F::Tanh, F::Coth, F::Sech, F::Csch];
+    if let Head::Function(f) = u.head() {
+        if u.args().len() == 1 && poly_degree(&u.args()[0], x)? == Some(1) {
+            if CIRC.contains(f) {
+                return Ok(Some(true));
+            }
+            if HYP.contains(f) {
+                return Ok(Some(false));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// `AlgebraicTrigFunctionQ[u, x]`.
+pub fn algebraic_trig_function_q(a: &[Basic]) -> R<Basic> {
+    b(algebraic_trig(&a[0], &a[1])?)
+}
+
+fn algebraic_trig(u: &Basic, x: &Basic) -> R<bool> {
+    if u.args().is_empty() || trig_or_hyperbolic_of_linear(u, x)?.is_some() {
+        return Ok(true);
+    }
+    if u.is_pow() && !u.args()[1].has(x) {
+        return algebraic_trig(&u.args()[0], x);
+    }
+    if u.is_mul() || u.is_add() {
+        for v in u.args() {
+            if !algebraic_trig(v, x)? {
+                return Ok(false);
+            }
+        }
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+/// The value of `FunctionOfTrig[u, v, x]`: `Null` (no trig met yet), the
+/// common linear argument, or `False`.
+#[derive(Clone)]
+enum OfTrig {
+    Null,
+    Arg(Basic),
+    False,
+}
+
+fn function_of_trig_aux(u: &Basic, v: OfTrig, x: &Basic) -> R<OfTrig> {
+    if u.args().is_empty() {
+        return Ok(if u == x { OfTrig::False } else { v });
+    }
+    if let Some(circular) = trig_or_hyperbolic_of_linear(u, x)? {
+        let arg = if circular { u.args()[0].clone() } else { mul(&[Basic::imaginary_unit(), u.args()[0].clone()])? };
+        return Ok(match v {
+            OfTrig::Null => OfTrig::Arg(arg),
+            OfTrig::False => OfTrig::False,
+            OfTrig::Arg(w) => {
+                let co = |e: &Basic, k: i64| coefficient(&[e.clone(), x.clone(), Basic::int(k)]);
+                let (a0, b0, c0, d0) = (co(&w, 0)?, co(&w, 1)?, co(&arg, 0)?, co(&arg, 1)?);
+                let det = sub(&mul(&[a0.clone(), d0.clone()])?, &mul(&[b0.clone(), c0])?)?;
+                let ratio = div(&b0, &d0)?;
+                if is_zero(&det)? && matches!(ratio.head(), Head::Rational { .. }) {
+                    let n = numerator(&[ratio])?;
+                    OfTrig::Arg(add(&[div(&a0, &n)?, mul(&[div(&b0, &n)?, x.clone()])?])?)
+                } else {
+                    OfTrig::False
+                }
+            }
+        });
+    }
+    if crate::expr::undefined_name(u).is_some_and(|n| matches!(n, "Int" | "D" | "Integrate" | "Subst")) {
+        return Ok(OfTrig::False);
+    }
+    let mut w = v;
+    for arg in u.args() {
+        w = function_of_trig_aux(arg, w, x)?;
+        if matches!(w, OfTrig::False) {
+            return Ok(OfTrig::False);
+        }
+    }
+    Ok(w)
+}
+
+/// `FunctionOfTrig[u, x]`: the linear argument `v` when `u` is a function of
+/// trig functions of `v`, else `False`.
+pub fn function_of_trig(a: &[Basic]) -> R<Basic> {
+    let x = a.last().expect("x");
+    Ok(match function_of_trig_aux(&activate(&a[0])?, OfTrig::Null, x)? {
+        OfTrig::Arg(v) => v,
+        _ => boolean(false),
+    })
+}
+
+/// Whether `u` is `(c + d x)^m (a + b trig[e + f x])^n` (Rubi's first case of
+/// `FunctionOfTrigOfLinearQ`).
+fn power_times_trig_power(u: &Basic, x: &Basic) -> R<bool> {
+    let factors: Vec<Basic> = if u.is_mul() { u.args().to_vec() } else { vec![u.clone()] };
+    let mut trig = 0;
+    for f in &factors {
+        if !f.has(x) {
+            continue;
+        }
+        let (base, e) = if f.is_pow() && !f.args()[1].has(x) { (f.args()[0].clone(), f.args()[1].clone()) } else { (f.clone(), Basic::one()) };
+        let _ = e;
+        if poly_degree(&base, x)? == Some(1) {
+            continue;
+        }
+        // a + b trig[e + f x]
+        let terms: Vec<Basic> = if base.is_add() { base.args().to_vec() } else { vec![base.clone()] };
+        let dep: Vec<&Basic> = terms.iter().filter(|t| t.has(x)).collect();
+        if dep.len() != 1 {
+            return Ok(false);
+        }
+        let t = dep[0];
+        let core = if t.is_mul() {
+            let d: Vec<&Basic> = t.args().iter().filter(|g| g.has(x)).collect();
+            if d.len() != 1 {
+                return Ok(false);
+            }
+            d[0].clone()
+        } else {
+            t.clone()
+        };
+        if trig_or_hyperbolic_of_linear(&core, x)?.is_none() {
+            return Ok(false);
+        }
+        trig += 1;
+    }
+    Ok(trig == 1)
+}
+
+/// `FunctionOfTrigOfLinearQ[u, x]`: `u` is a function of trig or hyperbolic
+/// functions of one linear argument (or the product of a power of a linear
+/// and a power of a binomial in one such function).
+pub fn function_of_trig_of_linear_q(a: &[Basic]) -> R<Basic> {
+    let (u, x) = (&a[0], &a[1]);
+    if power_times_trig_power(u, x)? {
+        return b(true);
+    }
+    let of = function_of_trig_aux(u, OfTrig::Null, x)?;
+    b(matches!(of, OfTrig::Arg(_)) && algebraic_trig(u, x)?)
 }
