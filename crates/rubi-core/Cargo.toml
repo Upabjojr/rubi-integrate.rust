@@ -1,0 +1,11 @@
+[package]
+name = "rubi-core"
+description = "The engine of rubi-integrate: the Basic/omnimatch bridge, the rule type, Rubi's utility functions and the integrator"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+sympy-extras-core.workspace = true
+omnimatch.workspace = true

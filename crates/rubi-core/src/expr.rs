@@ -1,0 +1,284 @@
+//! The bridge between sympy-extras-core expressions ([`Basic`]) and omnimatch
+//! expressions ([`Expr`]); the Rust counterpart of `sympy_matching.conversion`.
+//!
+//! omnimatch identifies atoms by name only (the Python `SymbolWrapper` is not
+//! ported), so an atom of `Basic` is encoded losslessly in the atom name:
+//! `n:3`, `n:-1/2` for the numbers, `s:x` for a symbol, the bare names `E`,
+//! `Pi`, `I`, ... for the constants. Equal atoms get equal names, so the
+//! matcher compares them correctly, and [`from_expr`] decodes them back.
+//!
+//! The operations are named after Mathematica, so that the patterns emitted by
+//! `rubi-codegen` from the Rubi rules and the subjects converted here share
+//! their heads: `Plus`, `Times` (commutative, associative, one-identity),
+//! `Power` (one-identity, so that a bare `x` matches `x^m_.`), the active
+//! functions by their Mathematica names (`Sin`, `ArcTan`, `Log`, `Erf`, ...),
+//! undefined functions (`Int`, the inert `sin`, `Subst`, ...) by their own
+//! name. As in the Python port, `exp(u)` is carried as `Power(E, u)`, the
+//! form Rubi's `F^u` patterns expect.
+
+use std::collections::HashMap;
+use std::str::FromStr;
+use std::sync::{Arc, Mutex, OnceLock};
+
+use omnimatch::{Expr, ExprKind, Head as MHead, Replacement};
+use sympy_extras_core::core::add::add;
+use sympy_extras_core::core::basic::{Basic, Function, Head, UndefinedFunction};
+use sympy_extras_core::core::mul::mul;
+use sympy_extras_core::core::power::pow;
+use sympy_extras_core::core::symbol::Symbol;
+use sympy_extras_core::numbers::{denom, numer, Int, Rat};
+
+use crate::error::{RubiError, R};
+
+/// The active functions and their Mathematica names.
+pub const FUNCTION_NAMES: &[(Function, &str)] = &[
+    (Function::Log, "Log"),
+    (Function::Sin, "Sin"),
+    (Function::Cos, "Cos"),
+    (Function::Tan, "Tan"),
+    (Function::Cot, "Cot"),
+    (Function::Sec, "Sec"),
+    (Function::Csc, "Csc"),
+    (Function::Sinh, "Sinh"),
+    (Function::Cosh, "Cosh"),
+    (Function::Tanh, "Tanh"),
+    (Function::Coth, "Coth"),
+    (Function::Sech, "Sech"),
+    (Function::Csch, "Csch"),
+    (Function::Asin, "ArcSin"),
+    (Function::Acos, "ArcCos"),
+    (Function::Atan, "ArcTan"),
+    (Function::Acot, "ArcCot"),
+    (Function::Asec, "ArcSec"),
+    (Function::Acsc, "ArcCsc"),
+    (Function::Asinh, "ArcSinh"),
+    (Function::Acosh, "ArcCosh"),
+    (Function::Atanh, "ArcTanh"),
+    (Function::Acoth, "ArcCoth"),
+    (Function::Asech, "ArcSech"),
+    (Function::Acsch, "ArcCsch"),
+    (Function::Abs, "Abs"),
+    (Function::Sign, "Sign"),
+    (Function::Re, "Re"),
+    (Function::Im, "Im"),
+    (Function::Floor, "Floor"),
+    (Function::Ceiling, "Ceiling"),
+    (Function::Factorial, "Factorial"),
+    (Function::Binomial, "Binomial"),
+    (Function::Gamma, "Gamma"),
+    (Function::LogGamma, "LogGamma"),
+    (Function::PolyGamma, "PolyGamma"),
+    (Function::Erf, "Erf"),
+    (Function::Erfc, "Erfc"),
+    (Function::Erfi, "Erfi"),
+    (Function::FresnelS, "FresnelS"),
+    (Function::FresnelC, "FresnelC"),
+    (Function::Ei, "ExpIntegralEi"),
+    (Function::Expint, "ExpIntegralE"),
+    (Function::Si, "SinIntegral"),
+    (Function::Ci, "CosIntegral"),
+    (Function::Shi, "SinhIntegral"),
+    (Function::Chi, "CoshIntegral"),
+    (Function::LogIntegral, "LogIntegral"),
+    (Function::LambertW, "ProductLog"),
+    (Function::PolyLog, "PolyLog"),
+    (Function::Zeta, "Zeta"),
+    (Function::BesselJ, "BesselJ"),
+    (Function::BesselY, "BesselY"),
+    (Function::BesselI, "BesselI"),
+    (Function::BesselK, "BesselK"),
+    (Function::EllipticF, "EllipticF"),
+    (Function::EllipticE, "EllipticE"),
+    (Function::EllipticPi, "EllipticPi"),
+    (Function::AppellF1, "AppellF1"),
+];
+
+/// The Mathematica name of an active function.
+pub fn function_name(f: Function) -> Option<&'static str> {
+    FUNCTION_NAMES.iter().find(|(g, _)| *g == f).map(|(_, n)| *n)
+}
+
+/// The active function of a Mathematica name.
+pub fn named_function(name: &str) -> Option<Function> {
+    FUNCTION_NAMES.iter().find(|(_, n)| *n == name).map(|(f, _)| *f)
+}
+
+// ─── heads ──────────────────────────────────────────────────────────────────
+
+fn head_cache() -> &'static Mutex<HashMap<String, MHead>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, MHead>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// The omnimatch head named `name` (shared by patterns and subjects).
+pub fn head(name: &str) -> MHead {
+    let mut cache = head_cache().lock().expect("head cache");
+    if let Some(h) = cache.get(name) {
+        return h.clone();
+    }
+    let h = match name {
+        "Plus" | "Times" => MHead::builder(name).commutative(true).associative(true).one_identity(true).build_unchecked(),
+        // variadic so that one_identity lets a bare base match `b^m_.`
+        "Power" => MHead::builder(name).one_identity(true).build_unchecked(),
+        _ => MHead::builder(name).build_unchecked(),
+    };
+    cache.insert(name.to_string(), h.clone());
+    h
+}
+
+fn undefined_cache() -> &'static Mutex<HashMap<String, Arc<UndefinedFunction>>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, Arc<UndefinedFunction>>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// The undefined function `name` (`Int`, `Subst`, the inert `sin`, ...).
+pub fn undefined(name: &str) -> Arc<UndefinedFunction> {
+    let mut cache = undefined_cache().lock().expect("undefined cache");
+    cache.entry(name.to_string()).or_insert_with(|| Arc::new(UndefinedFunction::new(name, None, &[]))).clone()
+}
+
+/// The unevaluated application `name(args)` of an undefined function.
+pub fn apply_undefined(name: &str, args: Vec<Basic>) -> Basic {
+    Basic::new(Head::Undefined(undefined(name)), args)
+}
+
+/// The name of the undefined function at the head of `e`, if any.
+pub fn undefined_name(e: &Basic) -> Option<&str> {
+    match e.head() {
+        Head::Undefined(u) => Some(u.name.as_str()),
+        _ => None,
+    }
+}
+
+/// The symbol named `name` (no assumptions).
+pub fn sym(name: &str) -> Basic {
+    Symbol::new(name, &[]).0
+}
+
+// ─── Basic -> Expr ──────────────────────────────────────────────────────────
+
+fn atom_name(e: &Basic) -> R<String> {
+    Ok(match e.head() {
+        Head::Rational { value, .. } => format!("n:{}", rat_text(value)),
+        Head::Symbol(s) => format!("s:{}", s.name),
+        Head::Pi => "Pi".into(),
+        Head::Exp1 => "E".into(),
+        Head::ImaginaryUnit => "I".into(),
+        Head::Infinity => "Infinity".into(),
+        Head::NegativeInfinity => "NegativeInfinity".into(),
+        Head::ComplexInfinity => "ComplexInfinity".into(),
+        Head::NaN => "Indeterminate".into(),
+        Head::EulerGamma => "EulerGamma".into(),
+        Head::Catalan => "Catalan".into(),
+        Head::GoldenRatio => "GoldenRatio".into(),
+        Head::BooleanTrue => "True".into(),
+        Head::BooleanFalse => "False".into(),
+        other => return Err(RubiError::Type(format!("no omnimatch atom for {other:?}"))),
+    })
+}
+
+fn rat_text(value: &Rat) -> String {
+    let (n, d) = (numer(value), denom(value));
+    if d == Int::from(1) {
+        format!("{n}")
+    } else {
+        format!("{n}/{d}")
+    }
+}
+
+/// The omnimatch expression of `e`.
+pub fn to_expr(e: &Basic) -> R<Expr> {
+    let ops = |args: &[Basic]| -> R<Vec<Expr>> { args.iter().map(to_expr).collect() };
+    Ok(match e.head() {
+        Head::Add => op("Plus", ops(e.args())?),
+        Head::Mul => op("Times", ops(e.args())?),
+        Head::Pow => op("Power", ops(e.args())?),
+        Head::Function(Function::Exp) => op("Power", vec![Expr::atom("E"), to_expr(&e.args()[0])?]),
+        Head::Function(f) => match function_name(*f) {
+            Some(name) => op(name, ops(e.args())?),
+            None => return Err(RubiError::Type(format!("no Mathematica name for {f:?}"))),
+        },
+        Head::Undefined(u) => op(&u.name, ops(e.args())?),
+        Head::Tuple => op("List", ops(e.args())?),
+        _ if e.args().is_empty() => Expr::atom(atom_name(e)?),
+        other => return Err(RubiError::Type(format!("no omnimatch form for {other:?}"))),
+    })
+}
+
+/// The operation `name(operands)` (raw: no one-identity collapse).
+pub fn op(name: &str, operands: Vec<Expr>) -> Expr {
+    Expr::operation(head(name), operands)
+}
+
+// ─── Expr -> Basic ──────────────────────────────────────────────────────────
+
+fn atom_from_name(name: &str) -> R<Basic> {
+    if let Some(n) = name.strip_prefix("n:") {
+        let value = match n.split_once('/') {
+            Some((p, q)) => {
+                let p = Int::from_str(p).map_err(|e| RubiError::Type(format!("{e:?}")))?;
+                let q = Int::from_str(q).map_err(|e| RubiError::Type(format!("{e:?}")))?;
+                return Ok(Basic::rational(p, q)?);
+            }
+            None => Int::from_str(n).map_err(|e| RubiError::Type(format!("{e:?}")))?,
+        };
+        return Ok(Basic::integer(value));
+    }
+    if let Some(s) = name.strip_prefix("s:") {
+        return Ok(sym(s));
+    }
+    Ok(match name {
+        "Pi" => Basic::pi(),
+        "E" => Basic::e(),
+        "I" => Basic::imaginary_unit(),
+        "Infinity" => Basic::atom(Head::Infinity),
+        "NegativeInfinity" => Basic::atom(Head::NegativeInfinity),
+        "ComplexInfinity" => Basic::atom(Head::ComplexInfinity),
+        "Indeterminate" => Basic::atom(Head::NaN),
+        "EulerGamma" => Basic::atom(Head::EulerGamma),
+        "Catalan" => Basic::atom(Head::Catalan),
+        "GoldenRatio" => Basic::atom(Head::GoldenRatio),
+        "True" => sympy_extras_core::core::logic::true_(),
+        "False" => sympy_extras_core::core::logic::false_(),
+        // an atom the codegen made from a Mathematica symbol it has no meaning for
+        other => sym(other),
+    })
+}
+
+/// The `Basic` of an omnimatch expression, evaluated (`Plus` is `add`, ...).
+pub fn from_expr(e: &Expr) -> R<Basic> {
+    match e.kind() {
+        ExprKind::Atom { name } => atom_from_name(name),
+        ExprKind::Wildcard(_) => Err(RubiError::Type(format!("unbound wildcard {e}"))),
+        ExprKind::Operation { head, operands } => {
+            let args: Vec<Basic> = operands.iter().map(from_expr).collect::<R<_>>()?;
+            build(&head.name, args)
+        }
+    }
+}
+
+/// The evaluated application of the head named `name` (a Mathematica name) to
+/// `args`.
+pub fn build(name: &str, args: Vec<Basic>) -> R<Basic> {
+    Ok(match name {
+        "Plus" => add(&args)?,
+        "Times" => mul(&args)?,
+        "Power" if args.len() == 1 => args.into_iter().next().expect("one operand"),
+        "Power" => pow(&args[0], &args[1])?,
+        "List" => Basic::new(Head::Tuple, args),
+        _ => match named_function(name) {
+            Some(f) => sympy_extras_core::functions::apply_function(f, &args)?,
+            None => apply_undefined(name, args),
+        },
+    })
+}
+
+/// The `Basic` bound to a wildcard.
+pub fn from_replacement(r: &Replacement) -> R<Basic> {
+    match r {
+        Replacement::Single(e) => from_expr(e),
+        // a wildcard head: carried as the symbol of its name (see utils::base::apply_head)
+        Replacement::Head(h) => Ok(sym(&h.name)),
+        other => Err(RubiError::Type(format!("sequence binding {other}"))),
+    }
+}

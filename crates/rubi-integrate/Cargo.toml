@@ -1,0 +1,15 @@
+[package]
+name = "rubi-integrate"
+description = "Rule-based symbolic integration: the Rubi rule set on sympy-extras-core and omnimatch"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+rubi-core.workspace = true
+rubi-rules.workspace = true
+sympy-extras-core.workspace = true
+
+[dev-dependencies]
+sympy-extras-core.workspace = true

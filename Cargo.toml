@@ -1,0 +1,33 @@
+[workspace]
+resolver = "2"
+members = ["crates/rubi-core", "crates/rubi-rules", "crates/rubi-integrate", "crates/rubi-codegen"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2021"
+license = "MIT"
+authors = ["Francesco Bonazzi"]
+
+[workspace.dependencies]
+sympy-extras-core = { path = "../sympy-extras/crates/sympy-extras-core" }
+omnimatch = { path = "../omnimatch/rust" }
+rubi-core = { path = "crates/rubi-core" }
+rubi-rules = { path = "crates/rubi-rules" }
+serde_json = "1"
+
+# the generated rule modules are large; keep debug builds usable
+[profile.dev]
+opt-level = 1
+[profile.dev.package."*"]
+opt-level = 2
+
+# the generated rules: ~14 MB of Rust. Optimizing them costs far more memory
+# and time than it buys (they are mostly calls into rubi-core).
+[profile.dev.package.rubi-rules]
+opt-level = 0
+codegen-units = 256
+debug = 0
+[profile.release.package.rubi-rules]
+opt-level = 1
+codegen-units = 256
+debug = 0

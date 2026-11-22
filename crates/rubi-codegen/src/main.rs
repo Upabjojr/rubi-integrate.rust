@@ -1,0 +1,383 @@
+//! `rubi-codegen`: translate the Rubi rules into the Rust rule modules of
+//! `rubi-integrate` (the Rust counterpart of the Python port's
+//! `rubi_integrate/codegen/generate.py`).
+//!
+//! ```text
+//! cargo run -p rubi-codegen --release -- [--rubi DIR] [--out DIR] [--utils DIR] [--filter PREFIX]
+//! ```
+//!
+//! * `--rubi`: the Rubi checkout holding `rubi_fullformlist_results.json` and
+//!   `Rubi/Rubi.m` (default `../Rubi`);
+//! * `--out`: where the modules go (default `crates/rubi-rules/src`);
+//! * `--utils`: the utility functions, scanned for the ones that exist
+//!   (default `crates/rubi-core/src/utils`);
+//! * `--filter`: only the modules whose name starts with the prefix (the
+//!   others are still listed in `mod.rs`, empty).
+//!
+//! The modules are written in Rubi's load order (`LoadRules[...]` in
+//! `Rubi.m`), which is its rule priority. A rule that cannot be translated yet
+//! is kept as a comment with the reason, and `REPORT.md` sums the reasons up
+//! (most wanted missing utility functions first).
+
+mod fullform;
+mod translate;
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt::Write as _;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use fullform::FF;
+use translate::{snake, translate_helper, translate_rule, Context, Skip};
+
+struct Args {
+    rubi: PathBuf,
+    out: PathBuf,
+    utils: PathBuf,
+    filter: Option<String>,
+}
+
+fn parse_args() -> Args {
+    let mut args = Args {
+        rubi: PathBuf::from("../Rubi"),
+        out: PathBuf::from("crates/rubi-rules/src"),
+        utils: PathBuf::from("crates/rubi-core/src/utils"),
+        filter: None,
+    };
+    let mut it = std::env::args().skip(1);
+    while let Some(a) = it.next() {
+        let value = it.next().unwrap_or_else(|| panic!("{a} needs a value"));
+        match a.as_str() {
+            "--rubi" => args.rubi = value.into(),
+            "--out" => args.out = value.into(),
+            "--utils" => args.utils = value.into(),
+            "--filter" => args.filter = Some(value),
+            other => panic!("unknown option {other}"),
+        }
+    }
+    args
+}
+
+/// The module names in `Rubi.m` load order.
+fn load_order(rubi_m: &Path) -> Vec<String> {
+    let text = fs::read_to_string(rubi_m).unwrap_or_else(|e| panic!("{}: {e}", rubi_m.display()));
+    text.lines()
+        .filter(|l| l.contains("LoadRules[FileNameJoin[{\""))
+        .filter_map(|l| {
+            let inner = l.split("LoadRules[FileNameJoin[{").nth(1)?.split("}]]").next()?;
+            let last = inner.rsplit(',').next()?.trim();
+            Some(last.trim_matches('"').to_string())
+        })
+        .collect()
+}
+
+/// The utility functions of `rubi-integrate`: `pub fn name(a: &[Basic]) -> R<Basic>`.
+fn scan_utils(dir: &Path) -> HashSet<String> {
+    let mut out = HashSet::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&d) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let text = fs::read_to_string(&path).unwrap_or_default();
+                for line in text.lines() {
+                    let line = line.trim_start();
+                    if let Some(rest) = line.strip_prefix("pub fn ") {
+                        if let Some((name, sig)) = rest.split_once('(') {
+                            if sig.starts_with("a: &[Basic]) -> R<Basic>") {
+                                out.insert(name.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// `a b-c` is `a_b_c` (lowercase; runs of other characters are one `_`).
+fn clean(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.to_lowercase().chars() {
+        if c.is_ascii_lowercase() || c.is_ascii_digit() {
+            out.push(c);
+        } else if !out.ends_with('_') {
+            out.push('_');
+        }
+    }
+    out.trim_matches('_').to_string()
+}
+
+/// The Python regex `^(\d+(?:\.\d+)*(?:\.[a-z])?)[\s.]*(.*)`: the section
+/// number with `_` for `.`, and the description.
+fn section_number(part: &str) -> Option<(String, &str)> {
+    let c: Vec<char> = part.chars().collect();
+    let digits = |mut i: usize| {
+        while i < c.len() && c[i].is_ascii_digit() {
+            i += 1;
+        }
+        i
+    };
+    let mut i = digits(0);
+    if i == 0 {
+        return None;
+    }
+    while i + 1 < c.len() && c[i] == '.' && c[i + 1].is_ascii_digit() {
+        i = digits(i + 1);
+    }
+    if i + 1 < c.len() && c[i] == '.' && c[i + 1].is_ascii_lowercase() {
+        i += 2;
+    }
+    let num: String = c[..i].iter().collect::<String>().replace('.', "_");
+    let mut j = i;
+    while j < c.len() && (c[j].is_whitespace() || c[j] == '.') {
+        j += 1;
+    }
+    let byte = part.char_indices().nth(j).map_or(part.len(), |(b, _)| b);
+    Some((num, &part[byte..]))
+}
+
+/// The module path of a Rubi rule file, as the Python port's
+/// `_make_output_path` names it: `.../IntegrationRules/1 Algebraic
+/// functions/1.1 Binomial products/1.1.1 Linear/1.1.1.1 (a+b x)^m.m` is
+/// `r_1_algebraic_functions/r_1_1_binomial_products/r_1_1_1_linear/r_1_1_1_1`.
+fn output_path(file: &str) -> Option<Vec<String>> {
+    let rel = file.split("Rubi/IntegrationRules/").nth(1)?;
+    let parts: Vec<&str> = rel.split('/').filter(|p| !p.is_empty()).collect();
+    let mut out = Vec::new();
+    for (i, part) in parts.iter().enumerate() {
+        let last = i + 1 == parts.len();
+        let part = if last { part.trim_end_matches(".m") } else { part };
+        match section_number(part) {
+            Some((num, desc)) => {
+                let desc = clean(desc);
+                out.push(if last || desc.is_empty() { format!("r_{num}") } else { format!("r_{num}_{desc}") });
+            }
+            None => out.push(clean(part)),
+        }
+    }
+    Some(out)
+}
+
+/// `If[TrueQ[$LoadShowSteps], <step rule>, <rule>]` is the plain rule (as
+/// installed with `$LoadShowSteps` false).
+fn unwrap_show_steps(e: &FF) -> &FF {
+    if e.is("If") && e.args().len() == 3 && e.args()[2].is("SetDelayed") {
+        return &e.args()[2];
+    }
+    e
+}
+
+/// The helper predicates defined in the rule files (`IntLinearQ`, ...) go to
+/// `helpers.rs`, as utility functions the rules can call; definitions of one
+/// name with different arities become one function dispatching on the arity.
+fn write_helpers(order: &[String], by_name: &HashMap<String, (String, Vec<FF>)>, ctx: &mut Context, out: &Path) {
+    let mut defs: BTreeMap<String, Vec<(usize, String)>> = BTreeMap::new();
+    for name in order {
+        for e in by_name.get(name).map(|(_, e)| e).into_iter().flatten() {
+            let e = unwrap_show_steps(e);
+            if !e.is("SetDelayed") || e.args().len() != 2 || e.args()[0].is("Int") {
+                continue;
+            }
+            match translate_helper(&e.args()[0], &e.args()[1], ctx) {
+                Ok((rust, arity, body)) => {
+                    let list = defs.entry(rust).or_default();
+                    if !list.iter().any(|(n, _)| *n == arity) {
+                        list.push((arity, body));
+                    }
+                }
+                Err(why) => eprintln!("  helper {} not translated: {why:?}", e.args()[0].head_name().unwrap_or("?")),
+            }
+        }
+    }
+    let mut code = String::from(
+        "// AUTO-GENERATED by rubi-codegen -- DO NOT EDIT.\n//! The helper predicates defined in the Rubi rule files.\n#![allow(unused, nonstandard_style, clippy::all)]\nuse crate::prelude::*;\n\n",
+    );
+    for (rust, list) in &defs {
+        let _ = writeln!(code, "pub fn {rust}(a: &[Basic]) -> R<Basic> {{");
+        for (arity, body) in list {
+            let _ = writeln!(code, "    if a.len() == {arity} {{ return (|| -> R<Basic> {{ {body} }})(); }}");
+        }
+        let _ = writeln!(code, "    Err(RubiError::Type(format!(\"{rust}: {{}} arguments\", a.len())))\n}}\n");
+        ctx.utils.insert(rust.clone());
+    }
+    fs::write(out.join("helpers.rs"), code).expect("write helpers.rs");
+    let _ = snake;
+}
+
+struct ModuleReport {
+    name: String,
+    file: String,
+    translated: usize,
+    skipped: usize,
+}
+
+fn main() {
+    let args = parse_args();
+    let json_path = args.rubi.join("rubi_fullformlist_results.json");
+    let order = load_order(&args.rubi.join("Rubi").join("Rubi.m"));
+    eprintln!("{} modules in the Rubi.m load order", order.len());
+    let mut ctx = Context { utils: scan_utils(&args.utils) };
+    eprintln!("{} utility functions in {}", ctx.utils.len(), args.utils.display());
+
+    let text = fs::read_to_string(&json_path).unwrap_or_else(|e| panic!("{}: {e}", json_path.display()));
+    let entries: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+    let mut by_name: HashMap<String, (String, Vec<FF>)> = HashMap::new();
+    for entry in entries.as_array().expect("a list of files") {
+        let file = entry["file"].as_str().unwrap_or("");
+        let base = file.rsplit('/').next().unwrap_or(file).trim_end_matches(".m").to_string();
+        let exprs: Vec<FF> = entry["expressions"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|e| FF::from_json(e).ok()).collect())
+            .unwrap_or_default();
+        // a file under Rubi/IntegrationRules (the one Rubi.m loads) wins over
+        // a namesake elsewhere (IntegrationRuleNotebooks); else the first one
+        let loaded = file.contains("Rubi/IntegrationRules/");
+        match by_name.get(&base) {
+            Some((f, _)) if f.contains("Rubi/IntegrationRules/") || !loaded => {}
+            _ => {
+                by_name.insert(base, (file.to_string(), exprs));
+            }
+        }
+    }
+
+    fs::create_dir_all(&args.out).expect("output directory");
+    // the generated tree is rewritten from scratch
+    let rules_dir = args.out.join("rules");
+    if rules_dir.exists() {
+        fs::remove_dir_all(&rules_dir).expect("remove the old rules");
+    }
+    write_helpers(&order, &by_name, &mut ctx, &args.out);
+    let mut taken: HashSet<Vec<String>> = HashSet::new();
+    // directory (as a module path) -> its child modules, in order
+    let mut tree: BTreeMap<Vec<String>, Vec<String>> = BTreeMap::new();
+    let mut reports = Vec::new();
+    let mut missing: BTreeMap<String, usize> = BTreeMap::new();
+    let mut forms: BTreeMap<String, usize> = BTreeMap::new();
+    let mut mod_rs = String::from(
+        "// AUTO-GENERATED by rubi-codegen -- DO NOT EDIT.\n//! The Rubi rules, one module per Rubi rule file, in `Rubi.m` load order\n//! (generated by `rubi-codegen` from `rubi_fullformlist_results.json`).\n\n#![allow(clippy::all)]\n\npub mod helpers;\npub mod prelude;\npub mod rules;\n\n",
+    );
+    let mut all = String::from("/// Every rule, in Rubi's priority order.\npub fn all_rules() -> Vec<&'static rubi_core::rule::Rule> {\n    let mut v = Vec::new();\n");
+
+    for name in &order {
+        let Some((json_file, exprs)) = by_name.get(name) else {
+            eprintln!("  missing from the JSON: {name}");
+            continue;
+        };
+        let Some(mut path) = output_path(json_file) else {
+            eprintln!("  not under IntegrationRules: {json_file}");
+            continue;
+        };
+        let base = path.last().expect("a file").clone();
+        let mut k = 1;
+        while taken.contains(&path) {
+            k += 1;
+            *path.last_mut().expect("a file") = format!("{base}_{k}");
+        }
+        taken.insert(path.clone());
+        for depth in 0..path.len() {
+            let children = tree.entry(path[..depth].to_vec()).or_default();
+            if !children.contains(&path[depth]) {
+                children.push(path[depth].clone());
+            }
+        }
+        let file = path.join("/");
+        let selected = args.filter.as_ref().is_none_or(|f| name.starts_with(f.as_str()));
+        let mut code = String::new();
+        let mut entries_code = Vec::new();
+        let (mut translated, mut skipped) = (0, 0);
+        let mut number = 0;
+        for e in exprs {
+            let e = unwrap_show_steps(e);
+            if !e.is("SetDelayed") || e.args().len() != 2 {
+                continue;
+            }
+            number += 1;
+            if !selected {
+                continue;
+            }
+            let (lhs, rhs) = (&e.args()[0], &e.args()[1]);
+            match translate_rule(lhs, rhs, number, &ctx) {
+                Ok(rule) => {
+                    translated += 1;
+                    let _ = writeln!(code, "// Rule {number}\n{}", rule.items);
+                    entries_code.push(rule.entry);
+                }
+                Err(Skip::NotIntRule) => {
+                    let _ = writeln!(code, "// Rule {number}: not an integration rule (a definition of {})\n", lhs.head_name().unwrap_or("?"));
+                }
+                Err(reason) => {
+                    skipped += 1;
+                    let why = match &reason {
+                        Skip::Missing(f) => {
+                            *missing.entry(f.clone()).or_default() += 1;
+                            format!("missing utility function {f}")
+                        }
+                        Skip::Form(f) => {
+                            let key: String = f.chars().take(60).collect();
+                            *forms.entry(key).or_default() += 1;
+                            format!("unsupported form: {f}")
+                        }
+                        Skip::NotIntRule => unreachable!(),
+                    };
+                    let shown: String = format!("{lhs} := {rhs}").chars().take(300).collect();
+                    let _ = writeln!(code, "// Rule {number}: SKIPPED ({why})\n//   {}\n", shown.replace('\n', " "));
+                }
+            }
+        }
+        let header = format!(
+            "// AUTO-GENERATED by rubi-codegen -- DO NOT EDIT.\n// Source: {name}.m\n// {translated} rules translated, {skipped} skipped.\n#![allow(unused, nonstandard_style, clippy::all)]\nuse crate::prelude::*;\n\npub const MODULE: &str = {name:?};\n\n"
+        );
+        let rules = format!("pub static RULES: &[Rule] = &[\n    {}\n];\n", entries_code.join(",\n    "));
+        let target = rules_dir.join(format!("{file}.rs"));
+        fs::create_dir_all(target.parent().expect("a directory")).expect("rule directory");
+        fs::write(&target, format!("{header}{code}{rules}")).expect("write module");
+        let _ = writeln!(all, "    v.extend(rules::{}::RULES.iter());", path.join("::"));
+        reports.push(ModuleReport { name: name.clone(), file, translated, skipped });
+    }
+    all.push_str("    v\n}\n");
+    // a mod.rs per directory of the tree
+    for (dir, children) in &tree {
+        let mut m = String::from("// AUTO-GENERATED by rubi-codegen -- DO NOT EDIT.\n");
+        for c in children {
+            let _ = writeln!(m, "pub mod {c};");
+        }
+        let mut p = rules_dir.clone();
+        for d in dir {
+            p.push(d);
+        }
+        fs::write(p.join("mod.rs"), m).expect("write mod.rs");
+    }
+    mod_rs.push('\n');
+    mod_rs.push_str(&all);
+    fs::write(args.out.join("lib.rs"), mod_rs).expect("write lib.rs");
+
+    // the report
+    let total_t: usize = reports.iter().map(|r| r.translated).sum();
+    let total_s: usize = reports.iter().map(|r| r.skipped).sum();
+    let mut rep = format!(
+        "# rubi-codegen report\n\nAUTO-GENERATED by rubi-codegen -- DO NOT EDIT.\n\n**{total_t} rules translated, {total_s} skipped** ({} modules).\n\n## Missing utility functions\n\nPort these into `crates/rubi-core/src/utils` (as `pub fn snake_name(a: &[Basic]) -> R<Basic>`) and re-run the generator. Count = rules blocked by it (as the first missing function met).\n\n| function | rules |\n|---|---|\n",
+        reports.len()
+    );
+    let mut ms: Vec<_> = missing.into_iter().collect();
+    ms.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    for (f, n) in ms {
+        let _ = writeln!(rep, "| `{f}` | {n} |");
+    }
+    rep.push_str("\n## Unsupported forms\n\n| form | rules |\n|---|---|\n");
+    let mut fs_: Vec<_> = forms.into_iter().collect();
+    fs_.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    for (f, n) in fs_ {
+        let _ = writeln!(rep, "| `{}` | {n} |", f.replace('|', "\\|"));
+    }
+    rep.push_str("\n## Modules\n\n| module | file | translated | skipped |\n|---|---|---|---|\n");
+    for r in &reports {
+        let _ = writeln!(rep, "| {} | `{}` | {} | {} |", r.name, r.file, r.translated, r.skipped);
+    }
+    fs::write(args.out.join("REPORT.md"), rep).expect("write report");
+    eprintln!("{total_t} rules translated, {total_s} skipped; see {}", args.out.join("REPORT.md").display());
+}

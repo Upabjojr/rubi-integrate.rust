@@ -1,0 +1,10 @@
+[package]
+name = "rubi-codegen"
+description = "Translates the Rubi rules (Mathematica FullForm JSON) into Rust rule modules for rubi-integrate"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+serde_json.workspace = true
