@@ -32,7 +32,7 @@ If the rules do not integrate the integrand it comes back as `Int(f, x)`
 | `crates/rubi-rules/src/rules/` | **generated** rule modules (DO NOT EDIT), in the Python port's `rules/` tree: `r_1_algebraic_functions/r_1_1_binomial_products/r_1_1_1_linear/r_1_1_1_1.rs`, ... |
 | `crates/rubi-rules/src/` | also generated: `lib.rs` (`all_rules()` in priority order), `base.rs`, `helpers.rs`, `REPORT.md`; `prelude.rs` is hand-written |
 | `crates/rubi-rules-sections/` | **generated** crates that compile the rules tree: about 44 chunk crates of ~400 KB (`rubi-rules-r4-03`: consecutive rule files of one section, included with `#[path]`), and `rubi-rules-base` (prelude, helpers) |
-| `crates/rubi-integrate` | the public crate: `rubi_integrate(f, x)` with all the rules, tests, `examples/integrate.rs` |
+| `crates/rubi-integrate` | the public crate: `rubi_integrate(f, x)` with all the rules, tests, `examples/integrate.rs`, the `rubi` CLI (`src/bin/rubi.rs`) |
 
 `rustc` holds a whole crate in memory while it checks it (the crate, not the
 file, is Rust's unit of compilation), so the generated rules (~17 MB) are
@@ -84,6 +84,20 @@ cargo run -p rubi-codegen --release -- --filter "1.1.1"   # only some modules
 cargo test -p rubi-integrate
 cargo run -p rubi-integrate --example integrate -- "x*exp(x)" "1/(1 + x**2)"   # RUBI_TRACE=1 for the steps
 ```
+
+**Manual testing.** The `rubi` binary integrates the integrands given as
+arguments, or reads one per line (an interactive prompt on a terminal, where
+`:help` lists the commands such as `:x y`, `:time 10`, `:trace`, `:check`):
+
+```
+cargo run -p rubi-integrate --release --bin rubi -- --check --time 10 "x**2*exp(x)"
+cargo run -p rubi-integrate --release --bin rubi            # Int> x*sin(x)
+./target/release/rubi --trace --var t < integrands.txt      # one integrand per line, # comments
+```
+
+Options: `-x/--var`, `-t/--time`, `-b/--budget`, `--trace`, `--backtrack`,
+`-c/--check` (differentiate back and simplify with sympy-extras-core). The exit
+status is 1 when an argument is not integrated or fails the check.
 
 **Scorecard.** `tools/export_test_suite.py` exports the Rubi test suite
 (`../rubi-integration-test-suite`, 70k cases) once to
