@@ -152,10 +152,10 @@ fn c24_3(b: &Binds) -> R<bool> { let v_a = b.get("a")?; let v_b = b.get("b")?; l
 fn p24() -> Expr { pat::int_x(pat::times(vec![pat::power(pat::call("ArcCoth", vec![pat::times(vec![pat::opt("c", pat::int(1)), pat::x(), pat::power(pat::power(pat::plus(vec![pat::opt("a", pat::int(0)), pat::times(vec![pat::opt("b", pat::int(1)), pat::power(pat::x(), pat::int(2))])]), pat::lit(half())), pat::int(-1))])]), pat::opt("m", pat::int(1))), pat::power(pat::power(pat::plus(vec![pat::opt("d", pat::int(0)), pat::times(vec![pat::opt("e", pat::int(1)), pat::power(pat::x(), pat::int(2))])]), pat::lit(half())), pat::int(-1))])) }
 fn r24(b: &Binds) -> R<Basic> { let v_a = b.get("a")?; let v_b = b.get("b")?; let v_c = b.get("c")?; let v_d = b.get("d")?; let v_e = b.get("e")?; let v_m = b.get("m")?; Ok(times(&[power(&plus(&[v_a.clone(), times(&[v_b.clone(), power(&x(), &int(2))?])?])?, &half())?, power(&power(&plus(&[v_d.clone(), times(&[v_e.clone(), power(&x(), &int(2))?])?])?, &half())?, &int(-1))?, u::int(&[times(&[power(&build("ArcCoth", vec![times(&[v_c.clone(), x(), power(&power(&plus(&[v_a.clone(), times(&[v_b.clone(), power(&x(), &int(2))?])?])?, &half())?, &int(-1))?])?])?, &v_m.clone())?, power(&power(&plus(&[v_a.clone(), times(&[v_b.clone(), power(&x(), &int(2))?])?])?, &half())?, &int(-1))?])?, x()])?])?) }
 
-// Rule 25: SKIPPED (missing utility function MatchQ)
+// Rule 25: SKIPPED (missing utility function InverseFunctionOfLinear)
 //   Int[Times[Pattern[u, Blank[]], Power[Pattern[v, Blank[]], Optional[Pattern[n, Blank[]]]]], Pattern[x, Blank[Symbol]]] := Condition[With[List[Set[tmp, InverseFunctionOfLinear[u, x]]], Condition[Times[Power[Times[Times[-1, Discriminant[v, x]], Power[Times[4, Coefficient[v, x, 2]], -1]], n], Power[Coef
 
-// Rule 26: SKIPPED (missing utility function MatchQ)
+// Rule 26: SKIPPED (missing utility function InverseFunctionOfLinear)
 //   Int[Times[Pattern[u, Blank[]], Power[Pattern[v, Blank[]], Optional[Pattern[n, Blank[]]]]], Pattern[x, Blank[Symbol]]] := Condition[With[List[Set[tmp, InverseFunctionOfLinear[u, x]]], Condition[Times[Power[Times[Times[-1, Discriminant[v, x]], Power[Times[4, Coefficient[v, x, 2]], -1]], n], Power[Coef
 
 // Rule 27
@@ -420,16 +420,16 @@ fn c68_1(b: &Binds) -> R<bool> { let v_u = b.get("u")?; Ok(truth(&u::inverse_fun
 fn p68() -> Expr { pat::int_x(pat::call("ArcCoth", vec![pat::dot("u")])) }
 fn r68(b: &Binds) -> R<Basic> { let v_u = b.get("u")?; Ok(plus(&[times(&[x(), build("ArcCoth", vec![v_u.clone()])?])?, times(&[int(-1), u::int(&[u::simplify_integrand(&[times(&[x(), u::d(&[v_u.clone(), x()])?, power(&plus(&[int(1), times(&[int(-1), power(&v_u.clone(), &int(2))?])?])?, &int(-1))?])?, x()])?, x()])?])?])?) }
 
-// Rule 69: SKIPPED (missing utility function FunctionOfQ)
+// Rule 69: SKIPPED (missing utility function PowerVariableExpn)
 //   Int[Times[Power[Plus[Optional[Pattern[c, Blank[]]], Times[Optional[Pattern[d, Blank[]]], Pattern[x, Blank[]]]], Optional[Pattern[m, Blank[]]]], Plus[Optional[Pattern[a, Blank[]]], Times[Optional[Pattern[b, Blank[]]], ArcTanh[Pattern[u, Blank[]]]]]], Pattern[x, Blank[Symbol]]] := Condition[Plus[Times
 
-// Rule 70: SKIPPED (missing utility function FunctionOfQ)
+// Rule 70: SKIPPED (missing utility function PowerVariableExpn)
 //   Int[Times[Power[Plus[Optional[Pattern[c, Blank[]]], Times[Optional[Pattern[d, Blank[]]], Pattern[x, Blank[]]]], Optional[Pattern[m, Blank[]]]], Plus[Optional[Pattern[a, Blank[]]], Times[Optional[Pattern[b, Blank[]]], ArcCoth[Pattern[u, Blank[]]]]]], Pattern[x, Blank[Symbol]]] := Condition[Plus[Times
 
-// Rule 71: SKIPPED (missing utility function MatchQ)
+// Rule 71: SKIPPED (missing utility function FunctionOfLinear)
 //   Int[Times[Pattern[v, Blank[]], Plus[Optional[Pattern[a, Blank[]]], Times[Optional[Pattern[b, Blank[]]], ArcTanh[Pattern[u, Blank[]]]]]], Pattern[x, Blank[Symbol]]] := Condition[With[List[Set[w, IntHide[v, x]]], Condition[Plus[Dist[Plus[a, Times[b, ArcTanh[u]]], w, x], Times[-1, Times[b, Int[Simplify
 
-// Rule 72: SKIPPED (missing utility function MatchQ)
+// Rule 72: SKIPPED (missing utility function FunctionOfLinear)
 //   Int[Times[Pattern[v, Blank[]], Plus[Optional[Pattern[a, Blank[]]], Times[Optional[Pattern[b, Blank[]]], ArcCoth[Pattern[u, Blank[]]]]]], Pattern[x, Blank[Symbol]]] := Condition[With[List[Set[w, IntHide[v, x]]], Condition[Plus[Dist[Plus[a, Times[b, ArcCoth[u]]], w, x], Times[-1, Times[b, Int[Simplify
 
 pub static RULES: &[Rule] = &[

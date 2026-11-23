@@ -985,3 +985,645 @@ pub fn discriminant(a: &[Basic]) -> R<Basic> {
         std::slice::from_ref(&a[1]),
     )?)
 }
+
+// ---- FunctionOfQ and its trig/hyperbolic helpers (Rubi's
+// IntegrationUtilityFunctions.m, "FunctionOfQ"), one implementation for the
+// circular and the hyperbolic functions.
+
+/// A family of six functions: sin, cos, tan, cot, sec, csc (or the
+/// hyperbolic ones).
+#[derive(Clone, Copy)]
+struct Family([Function; 6]);
+const CIRC: Family = Family([Function::Sin, Function::Cos, Function::Tan, Function::Cot, Function::Sec, Function::Csc]);
+const HYP: Family =
+    Family([Function::Sinh, Function::Cosh, Function::Tanh, Function::Coth, Function::Sech, Function::Csch]);
+const SIN: usize = 0;
+const COS: usize = 1;
+const TAN: usize = 2;
+const COT: usize = 3;
+const SEC: usize = 4;
+const CSC: usize = 5;
+
+fn fun_of(u: &Basic) -> Option<Function> {
+    match u.head() {
+        Head::Function(f) => Some(*f),
+        _ => None,
+    }
+}
+
+impl Family {
+    fn member(&self, u: &Basic) -> bool {
+        fun_of(u).is_some_and(|f| self.0.contains(&f)) && u.args().len() == 1
+    }
+    fn is(&self, u: &Basic, which: &[usize]) -> bool {
+        u.args().len() == 1 && fun_of(u).is_some_and(|f| which.iter().any(|&k| self.0[k] == f))
+    }
+    fn apply(&self, which: usize, v: &Basic) -> R<Basic> {
+        Ok(sympy_extras_core::functions::apply_function(self.0[which], std::slice::from_ref(v))?)
+    }
+}
+
+/// `CalculusQ[u]`.
+fn calculus_q(u: &Basic) -> bool {
+    matches!(u.head(), Head::Derivative | Head::Integral)
+        || undefined_name(u).is_some_and(|n| matches!(&*n, "Int" | "D" | "Integrate" | "Sum" | "Product" | "Integral"))
+}
+
+fn simp_quotient(u: &Basic, v: &Basic) -> R<Basic> {
+    let q = div(u, v)?;
+    if is_rational_number(&q) { Ok(q) } else { simplify_small(&q) }
+}
+
+/// `IntegerQuotientQ[u, v]`.
+fn integer_quotient_q(u: &Basic, v: &Basic) -> R<bool> {
+    Ok(rational(&simp_quotient(u, v)?).is_some_and(|r| r.is_int()))
+}
+
+fn parity_quotient(u: &Basic, v: &Basic, odd: bool) -> R<bool> {
+    Ok(rational(&simp_quotient(u, v)?)
+        .is_some_and(|r| r.is_int() && ((numer(r) % Int::from(2)) != Int::from(0)) == odd))
+}
+
+fn is_odd(e: &Basic) -> bool {
+    rational(e).is_some_and(|r| r.is_int() && (numer(r) % Int::from(2)) != Int::from(0))
+}
+
+fn is_even(e: &Basic) -> bool {
+    rational(e).is_some_and(|r| r.is_int() && (numer(r) % Int::from(2)) == Int::from(0))
+}
+
+fn is_integer_power(u: &Basic) -> bool {
+    u.is_pow() && rational(&u.args()[1]).is_some_and(|r| r.is_int())
+}
+
+/// `LeadFactor[u]`, `RemainingFactors[u]` (the factors of a product).
+fn lead_and_rest(u: &Basic) -> R<(Basic, Basic)> {
+    if u.is_mul() {
+        let args = u.args();
+        return Ok((args[0].clone(), mul(&args[1..].to_vec())?));
+    }
+    Ok((u.clone(), Basic::one()))
+}
+
+/// `FindTrigFactor[func1, func2, u, v, flag]`: `Some((w, u/func[w]^n))`.
+fn find_trig_factor(fam: Family, which: [usize; 2], u: &Basic, v: &Basic, flag: bool) -> R<Option<(Basic, Basic)>> {
+    if *u == Basic::one() {
+        return Ok(None);
+    }
+    let (lead, rest) = lead_and_rest(u)?;
+    let (base, deg) = if lead.is_pow() { (lead.args()[0].clone(), lead.args()[1].clone()) } else { (lead.clone(), Basic::one()) };
+    if fam.is(&base, &which)
+        && is_odd(&deg)
+        && integer_quotient_q(&base.args()[0], v)?
+        && (flag || !is_zero(&sub(&base.args()[0], v)?)?)
+    {
+        return Ok(Some((base.args()[0].clone(), rest)));
+    }
+    if !u.is_mul() {
+        return Ok(None);
+    }
+    Ok(match find_trig_factor(fam, which, &rest, v, flag)? {
+        None => None,
+        Some((w, r)) => Some((w, mul(&[lead, r])?)),
+    })
+}
+
+fn all_args(u: &Basic, f: &mut dyn FnMut(&Basic) -> R<bool>) -> R<bool> {
+    for a in u.args() {
+        if !f(a)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// `PureFunctionOfSinQ` and its siblings: every trig function of `v` in `u`
+/// is one of `which`.
+fn pure_function_of(fam: Family, which: &[usize], u: &Basic, v: &Basic, x: &Basic) -> R<bool> {
+    if u.args().is_empty() {
+        return Ok(u != x);
+    }
+    if calculus_q(u) {
+        return Ok(false);
+    }
+    if fam.member(u) && is_zero(&sub(&u.args()[0], v)?)? {
+        return Ok(fam.is(u, which));
+    }
+    all_args(u, &mut |a| pure_function_of(fam, which, a, v, x))
+}
+
+/// `FunctionOfSinQ[u, v, x]` (or `FunctionOfSinhQ`).
+fn function_of_sin(fam: Family, u: &Basic, v: &Basic, x: &Basic) -> R<bool> {
+    if u.args().is_empty() {
+        return Ok(u != x);
+    }
+    if calculus_q(u) {
+        return Ok(false);
+    }
+    if fam.member(u) && integer_quotient_q(&u.args()[0], v)? {
+        return Ok(if parity_quotient(&u.args()[0], v, true)? { fam.is(u, &[SIN, CSC]) } else { fam.is(u, &[COS, SEC]) });
+    }
+    if is_integer_power(u) && fam.member(&u.args()[0]) && integer_quotient_q(&u.args()[0].args()[0], v)? {
+        return if is_even(&u.args()[1]) { Ok(true) } else { function_of_sin(fam, &u.args()[0], v, x) };
+    }
+    if u.is_mul() {
+        // Cos[v/2]*Sin[v/2]*w (as a function of Sin[v])
+        let half = div(v, &super::base::int(2))?;
+        let args = u.args();
+        let ci = args.iter().position(|a| fam.is(a, &[COS]) && a.args()[0] == half);
+        let si = args.iter().position(|a| fam.is(a, &[SIN]) && a.args()[0] == half);
+        if let (Some(ci), Some(si)) = (ci, si) {
+            let rest: Vec<Basic> = args.iter().enumerate().filter(|(i, _)| *i != ci && *i != si).map(|(_, a)| a.clone()).collect();
+            return function_of_sin(fam, &mul(&rest)?, v, x);
+        }
+        if let Some((w, r)) = find_trig_factor(fam, [SIN, CSC], u, v, false)? {
+            if parity_quotient(&w, v, false)? {
+                return function_of_sin(fam, &mul(&[fam.apply(COS, v)?, r])?, v, x);
+            }
+        }
+        if let Some((w, r)) = find_trig_factor(fam, [COS, SEC], u, v, false)? {
+            if parity_quotient(&w, v, true)? {
+                return function_of_sin(fam, &mul(&[fam.apply(COS, v)?, r])?, v, x);
+            }
+        }
+        if let Some((_, r)) = find_trig_factor(fam, [TAN, COT], u, v, true)? {
+            return function_of_sin(fam, &mul(&[fam.apply(COS, v)?, r])?, v, x);
+        }
+    }
+    all_args(u, &mut |a| function_of_sin(fam, a, v, x))
+}
+
+/// `FunctionOfCosQ[u, v, x]` (or `FunctionOfCoshQ`).
+fn function_of_cos(fam: Family, u: &Basic, v: &Basic, x: &Basic) -> R<bool> {
+    if u.args().is_empty() {
+        return Ok(u != x);
+    }
+    if calculus_q(u) {
+        return Ok(false);
+    }
+    if fam.member(u) && integer_quotient_q(&u.args()[0], v)? {
+        return Ok(fam.is(u, &[COS, SEC]));
+    }
+    if is_integer_power(u) && fam.member(&u.args()[0]) && integer_quotient_q(&u.args()[0].args()[0], v)? {
+        return if is_even(&u.args()[1]) { Ok(true) } else { function_of_cos(fam, &u.args()[0], v, x) };
+    }
+    if u.is_mul() {
+        if let Some((_, r)) = find_trig_factor(fam, [SIN, CSC], u, v, false)? {
+            return function_of_cos(fam, &mul(&[fam.apply(SIN, v)?, r])?, v, x);
+        }
+        if let Some((_, r)) = find_trig_factor(fam, [TAN, COT], u, v, true)? {
+            return function_of_cos(fam, &mul(&[fam.apply(SIN, v)?, r])?, v, x);
+        }
+    }
+    all_args(u, &mut |a| function_of_cos(fam, a, v, x))
+}
+
+/// `OddTrigPowerQ[u, v, x]` (or `OddHyperbolicPowerQ`).
+fn odd_trig_power(fam: Family, u: &Basic, v: &Basic, x: &Basic) -> R<bool> {
+    if fam.is(u, &[SIN, COS, SEC, CSC]) {
+        return parity_quotient(&u.args()[0], v, true);
+    }
+    if u.is_pow() {
+        return Ok(is_odd(&u.args()[1]) && odd_trig_power(fam, &u.args()[0], v, x)?);
+    }
+    if u.is_mul() {
+        let nonfree: Vec<Basic> = u.args().iter().filter(|f| !is_free(f, x)).cloned().collect();
+        if nonfree.len() < u.args().len() {
+            return odd_trig_power(fam, &mul(&nonfree)?, v, x);
+        }
+        let mut lst = vec![];
+        for a in u.args() {
+            if !function_of_tan(fam, a, v, x)? {
+                lst.push(a.clone());
+            }
+        }
+        return Ok(lst.is_empty() || (lst.len() == 1 && odd_trig_power(fam, &lst[0], v, x)?));
+    }
+    if u.is_add() {
+        return all_args(u, &mut |a| odd_trig_power(fam, a, v, x));
+    }
+    Ok(false)
+}
+
+/// `FunctionOfTanQ[u, v, x]` (or `FunctionOfTanhQ`).
+fn function_of_tan(fam: Family, u: &Basic, v: &Basic, x: &Basic) -> R<bool> {
+    if u.args().is_empty() {
+        return Ok(u != x);
+    }
+    if calculus_q(u) {
+        return Ok(false);
+    }
+    if fam.member(u) && integer_quotient_q(&u.args()[0], v)? {
+        return Ok(fam.is(u, &[TAN, COT]) || parity_quotient(&u.args()[0], v, false)?);
+    }
+    if u.is_pow() && is_even(&u.args()[1]) {
+        let base = &u.args()[0];
+        if fam.member(base) && integer_quotient_q(&base.args()[0], v)? {
+            return Ok(true);
+        }
+        if base.is_add() {
+            return function_of_tan(fam, &expand_expr(&pow(base, &super::base::int(2))?)?, v, x);
+        }
+    }
+    if u.is_mul() {
+        let mut lst = vec![];
+        for a in u.args() {
+            if !function_of_tan(fam, a, v, x)? {
+                lst.push(a.clone());
+            }
+        }
+        return Ok(lst.is_empty()
+            || (lst.len() == 2 && odd_trig_power(fam, &lst[0], v, x)? && odd_trig_power(fam, &lst[1], v, x)?));
+    }
+    all_args(u, &mut |a| function_of_tan(fam, a, v, x))
+}
+
+/// `(base, exponent)` of a power (`exp(u)` is `E^u`).
+fn power_parts(u: &Basic) -> Option<(Basic, Basic)> {
+    if u.is_pow() {
+        return Some((u.args()[0].clone(), u.args()[1].clone()));
+    }
+    if fun_of(u) == Some(Function::Exp) {
+        return Some((e_(), u.args()[0].clone()));
+    }
+    None
+}
+
+/// `FunctionOfExpnQ[u, v, x]`: the degree of `u` as a function of `v`, or
+/// `None` (Rubi's `False`).
+fn function_of_expn(u: &Basic, v: &Basic, x: &Basic) -> R<Option<Basic>> {
+    if u == v {
+        return Ok(Some(Basic::one()));
+    }
+    if u.args().is_empty() {
+        return Ok(if u == x { None } else { Some(Basic::zero()) });
+    }
+    if calculus_q(u) {
+        return Ok(None);
+    }
+    if let Some((ub, ue)) = power_parts(u) {
+        if is_free(&ue, x) {
+            if is_zero(&sub(&ub, v)?)? {
+                return Ok(Some(if rational(&ue).is_some_and(|r| r.is_int()) { ue } else { Basic::one() }));
+            }
+            if let Some((vb, ve)) = power_parts(v) {
+                if is_free(&ve, x) && is_zero(&sub(&ub, &vb)?)? {
+                    if let Some(vr) = rational(&ve) {
+                        let ok = rational(&ue).is_some_and(|ur| {
+                            let q = ur.clone() / vr.clone();
+                            q.is_int() && (*vr > Rat::from(0) || *ur < Rat::from(0))
+                        });
+                        return Ok(if ok { Some(div(&ue, &ve)?) } else { None });
+                    }
+                    let q = simplify_small(&div(&ue, &ve)?)?;
+                    return Ok(if rational(&q).is_some_and(|r| r.is_int()) { Some(q) } else { None });
+                }
+            }
+            return function_of_expn(&ub, v, x);
+        }
+    }
+    if u.is_mul() {
+        let nonfree: Vec<Basic> = u.args().iter().filter(|f| !is_free(f, x)).cloned().collect();
+        if nonfree.len() < u.args().len() {
+            return function_of_expn(&mul(&nonfree)?, v, x);
+        }
+        if v.is_mul() {
+            let (u1, ur) = lead_and_rest(u)?;
+            let (v1, vr) = lead_and_rest(v)?;
+            let Some(deg1) = function_of_expn(&u1, &v1, x)? else { return Ok(None) };
+            let deg2 = function_of_expn(&ur, &vr, x)?;
+            let ok = deg2.as_ref() == Some(&deg1) && is_free(&simplify_small(&div(u, &pow(v, &deg1)?)?)?, x);
+            return Ok(if ok { Some(deg1) } else { None });
+        }
+    }
+    let mut degs = vec![];
+    for a in u.args() {
+        match function_of_expn(a, v, x)? {
+            None => return Ok(None),
+            Some(d) => degs.push(d),
+        }
+    }
+    Ok(Some(gcd(&degs)?))
+}
+
+/// `FunctionOfQ[v, u, x, PureFlag]`: `u` is a function of `v`.
+pub fn function_of_q(a: &[Basic]) -> R<Basic> {
+    let pure = a.get(3).is_some_and(|f| *f == tru());
+    Ok(boolean(function_of(&a[0], &a[1], &a[2], pure)?))
+}
+
+fn function_of(v: &Basic, u: &Basic, x: &Basic, pure: bool) -> R<bool> {
+    if is_free(u, x) {
+        return Ok(false);
+    }
+    if v.args().is_empty() {
+        return Ok(true);
+    }
+    if !truth(&inert_trig_free_q(std::slice::from_ref(u))?) {
+        return function_of(v, &activate_trig(std::slice::from_ref(u))?, x, pure);
+    }
+    if v.is_mul() && v.args().iter().any(|f| is_free(f, x)) {
+        let nonfree: Vec<Basic> = v.args().iter().filter(|f| !is_free(f, x)).cloned().collect();
+        return function_of(&mul(&nonfree)?, u, x, pure);
+    }
+    for fam in [CIRC, HYP] {
+        if !fam.member(v) {
+            continue;
+        }
+        let w = &v.args()[0];
+        return if pure {
+            if fam.is(v, &[SIN, CSC]) {
+                pure_function_of(fam, &[SIN, CSC], u, w, x)
+            } else if fam.is(v, &[COS, SEC]) {
+                pure_function_of(fam, &[COS, SEC], u, w, x)
+            } else if fam.is(v, &[TAN]) {
+                pure_function_of(fam, &[TAN, COT], u, w, x)
+            } else {
+                pure_function_of(fam, &[COT], u, w, x)
+            }
+        } else if fam.is(v, &[SIN, CSC]) {
+            function_of_sin(fam, u, w, x)
+        } else if fam.is(v, &[COS, SEC]) {
+            function_of_cos(fam, u, w, x)
+        } else {
+            function_of_tan(fam, u, w, x)
+        };
+    }
+    Ok(function_of_expn(u, v, x)?.is_some())
+}
+
+/// `ProductOfLinearPowersQ[u, x]`.
+fn product_of_linear_powers(u: &Basic, x: &Basic) -> R<bool> {
+    if is_free(u, x) {
+        return Ok(true);
+    }
+    let (base, n) = if u.is_pow() { (u.args()[0].clone(), u.args()[1].clone()) } else { (u.clone(), Basic::one()) };
+    if is_free(&n, x) && poly_degree(&base, x)? == Some(1) {
+        return Ok(true);
+    }
+    if u.is_mul() {
+        for f in u.args() {
+            if !product_of_linear_powers(f, x)? {
+                return Ok(false);
+            }
+        }
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+/// `EasyDQ[u, x]`: `u` is easy to differentiate.
+fn easy_d(u: &Basic, x: &Basic) -> R<bool> {
+    // u*x^m with m free of x
+    if u.is_mul() {
+        let k = u.args().iter().position(|f| {
+            *f == *x || (f.is_pow() && f.args()[0] == *x && is_free(&f.args()[1], x))
+        });
+        if let Some(k) = k {
+            let rest: Vec<Basic> = u.args().iter().enumerate().filter(|(i, _)| *i != k).map(|(_, f)| f.clone()).collect();
+            return easy_d(&mul(&rest)?, x);
+        }
+    }
+    if u.args().is_empty() || is_free(u, x) {
+        return Ok(true);
+    }
+    if calculus_q(u) {
+        return Ok(false);
+    }
+    if u.args().len() == 1 {
+        return easy_d(&u.args()[0], x);
+    }
+    if binomial_parts(u, x)?.is_some() || product_of_linear_powers(u, x)? {
+        return Ok(true);
+    }
+    if u.is_mul() || u.is_add() {
+        let free: Vec<&Basic> = u.args().iter().filter(|f| !is_free(f, x)).collect();
+        if u.is_mul() {
+            return if free.len() == 1 { easy_d(free[0], x) } else { Ok(false) };
+        }
+        for t in u.args() {
+            if !easy_d(t, x)? {
+                return Ok(false);
+            }
+        }
+        return Ok(true);
+    }
+    if u.args().len() == 2 {
+        if is_free(&u.args()[0], x) {
+            return easy_d(&u.args()[1], x);
+        }
+        if is_free(&u.args()[1], x) {
+            return easy_d(&u.args()[0], x);
+        }
+    }
+    Ok(false)
+}
+
+/// `DerivativeDivides[y, u, x]`: `u/D[y, x]` when it is free of `x`, else
+/// `False`.
+pub fn derivative_divides(a: &[Basic]) -> R<Basic> {
+    let (y, u, x) = (&a[0], &a[1], &a[2]);
+    // y = a*x
+    if poly_degree(y, x)? == Some(1) && poly_coefficients(y, x)?.map_or(Ok(false), |c| is_zero(&c[0]))? {
+        return Ok(fls());
+    }
+    let easy = match poly_degree(y, x)? {
+        Some(dy) => poly_degree(u, x)?.is_some_and(|du| du == dy - 1),
+        None => easy_d(y, x)?,
+    };
+    if !easy {
+        return Ok(fls());
+    }
+    let dv = derivative(y, x)?;
+    if is_zero(&dv)? {
+        return Ok(fls());
+    }
+    let v = simplify_small(&div(u, &dv)?)?;
+    Ok(if is_free(&v, x) { v } else { fls() })
+}
+
+/// `PiecewiseLinearQ[u, x]` and `PiecewiseLinearQ[u, v, x]`.
+pub fn piecewise_linear_q(a: &[Basic]) -> R<Basic> {
+    if a.len() == 3 {
+        return Ok(boolean(piecewise_linear(&a[0], &a[2])? && piecewise_linear(&a[1], &a[2])?));
+    }
+    Ok(boolean(piecewise_linear(&a[0], &a[1])?))
+}
+
+fn piecewise_linear(u: &Basic, x: &Basic) -> R<bool> {
+    if poly_degree(u, x)? == Some(1) {
+        return Ok(true);
+    }
+    let Some(f) = fun_of(u) else { return Ok(false) };
+    if u.args().len() != 1 {
+        return Ok(false);
+    }
+    let w = &u.args()[0];
+    if f == Function::Log {
+        // Log[c*F^v]
+        let factors: Vec<Basic> = if w.is_mul() { w.args().to_vec() } else { vec![w.clone()] };
+        let nonfree: Vec<&Basic> = factors.iter().filter(|g| !is_free(g, x)).collect();
+        if nonfree.len() == 1 {
+            if let Some((base, v)) = power_parts(nonfree[0]) {
+                return Ok(is_free(&base, x) && poly_degree(&v, x)? == Some(1));
+            }
+        }
+        return Ok(false);
+    }
+    let Some(g) = fun_of(w) else { return Ok(false) };
+    if w.args().len() != 1 || poly_degree(&w.args()[0], x)? != Some(1) {
+        return Ok(false);
+    }
+    use Function::*;
+    Ok(matches!(
+        (f, g),
+        (Atanh, Tanh) | (Atanh, Coth) | (Acoth, Coth) | (Acoth, Tanh) | (Atan, Tan) | (Atan, Cot) | (Acot, Cot) | (Acot, Tan)
+    ))
+}
+
+/// `SubstForTrig[u, sin, cos, v, x]` (and `SubstForHyperbolic`).
+fn subst_for_trig(fam: Family, u: &Basic, s: &Basic, c: &Basic, v: &Basic, x: &Basic) -> R<Basic> {
+    if u.args().is_empty() {
+        return Ok(u.clone());
+    }
+    if fam.member(u) && integer_quotient_q(&u.args()[0], v)? {
+        if is_zero(&sub(&u.args()[0], v)?)? {
+            let one = Basic::one();
+            let f = fun_of(u).expect("member");
+            let k = fam.0.iter().position(|g| *g == f).expect("member");
+            return Ok(match k {
+                SIN => s.clone(),
+                COS => c.clone(),
+                TAN => div(s, c)?,
+                COT => div(c, s)?,
+                SEC => div(&one, c)?,
+                _ => div(&one, s)?,
+            });
+        }
+        // Head[u][k*x] trig-expanded, then x -> v
+        let k = simp_quotient(&u.args()[0], v)?;
+        let f = fun_of(u).expect("member");
+        let multiple = sympy_extras_core::functions::apply_function(f, &[mul(&[k, x.clone()])?])?;
+        let hints = sympy_extras_core::core::function::Hints { trig: true, ..sympy_extras_core::core::function::Hints::DEFAULT };
+        let e = sympy_extras_core::core::function::expand_with(&multiple, true, hints)?;
+        let e = sympy_extras_core::core::subs::subs(&e, x, v)?;
+        let args: Vec<Basic> = e.args().iter().map(|t| subst_for_trig(fam, t, s, c, v, x)).collect::<R<_>>()?;
+        return Ok(sympy_extras_core::core::function::rebuild_evaluated(&e, args)?);
+    }
+    if u.is_mul() {
+        let half = div(v, &super::base::int(2))?;
+        let args = u.args();
+        let ci = args.iter().position(|a| fam.is(a, &[COS]) && a.args()[0] == half);
+        let si = args.iter().position(|a| fam.is(a, &[SIN]) && a.args()[0] == half);
+        if let (Some(ci), Some(si)) = (ci, si) {
+            let rest: Vec<Basic> = args.iter().enumerate().filter(|(i, _)| *i != ci && *i != si).map(|(_, a)| a.clone()).collect();
+            let r = subst_for_trig(fam, &mul(&rest)?, s, c, v, x)?;
+            return Ok(mul(&[s.clone(), super::base::half(), r])?);
+        }
+    }
+    let args: Vec<Basic> = u.args().iter().map(|t| subst_for_trig(fam, t, s, c, v, x)).collect::<R<_>>()?;
+    Ok(sympy_extras_core::core::function::rebuild_evaluated(u, args)?)
+}
+
+/// `SubstForAux[u, v, x]`.
+fn subst_for_aux(u: &Basic, v: &Basic, x: &Basic) -> R<Basic> {
+    if u == v {
+        return Ok(x.clone());
+    }
+    if u.args().is_empty() {
+        if let Some((vb, ve)) = power_parts(v) {
+            if is_free(&ve, x) && is_zero(&sub(u, &vb)?)? {
+                return Ok(pow(x, &simplify_small(&div(&Basic::one(), &ve)?)?)?);
+            }
+        }
+        return Ok(u.clone());
+    }
+    if let Some((ub, ue)) = power_parts(u) {
+        if is_free(&ue, x) {
+            if is_zero(&sub(&ub, v)?)? {
+                return Ok(pow(x, &ue)?);
+            }
+            if let Some((vb, ve)) = power_parts(v) {
+                if is_free(&ve, x) && is_zero(&sub(&ub, &vb)?)? {
+                    return Ok(pow(x, &simplify_small(&div(&ue, &ve)?)?)?);
+                }
+            }
+            return Ok(pow(&subst_for_aux(&ub, v, x)?, &ue)?);
+        }
+    }
+    if u.is_mul() {
+        let free: Vec<Basic> = u.args().iter().filter(|f| is_free(f, x)).cloned().collect();
+        if !free.is_empty() {
+            let nonfree: Vec<Basic> = u.args().iter().filter(|f| !is_free(f, x)).cloned().collect();
+            return Ok(mul(&[mul(&free)?, subst_for_aux(&mul(&nonfree)?, v, x)?])?);
+        }
+        if v.is_mul() {
+            return subst_for_aux(&u.args()[0], &v.args()[0], x);
+        }
+    }
+    let args: Vec<Basic> = u.args().iter().map(|t| subst_for_aux(t, v, x)).collect::<R<_>>()?;
+    Ok(sympy_extras_core::core::function::rebuild_evaluated(u, args)?)
+}
+
+/// `SubstFor[v, u, x]`: `u` (a function of `v`) with `x` for `v`;
+/// `SubstFor[w, v, u, x]` is `SimplifyIntegrand[w*SubstFor[v, u, x], x]`.
+pub fn subst_for(a: &[Basic]) -> R<Basic> {
+    if a.len() == 4 {
+        let s = subst_for(&a[1..])?;
+        return super::rubi_utils::simplify_integrand(&[mul(&[a[0].clone(), s])?, a[3].clone()]);
+    }
+    subst_for3(&a[0], &a[1], &a[2])
+}
+
+fn subst_for3(v: &Basic, u: &Basic, x: &Basic) -> R<Basic> {
+    if v.args().is_empty() {
+        return Ok(sympy_extras_core::core::subs::subs(u, v, x)?);
+    }
+    if !truth(&inert_trig_free_q(std::slice::from_ref(u))?) {
+        return subst_for3(v, &activate_trig(std::slice::from_ref(u))?, x);
+    }
+    if v.is_mul() && v.args().iter().any(|f| is_free(f, x)) {
+        let free: Vec<Basic> = v.args().iter().filter(|f| is_free(f, x)).cloned().collect();
+        let nonfree: Vec<Basic> = v.args().iter().filter(|f| !is_free(f, x)).cloned().collect();
+        return subst_for3(&mul(&nonfree)?, u, &div(x, &mul(&free)?)?);
+    }
+    let one = Basic::one();
+    let sq = |e: Basic| -> R<Basic> { Ok(pow(&e, &super::base::half())?) };
+    let x2 = pow(x, &super::base::int(2))?;
+    let one_minus = sq(sub(&one, &x2)?)?; // Sqrt[1-x^2]
+    let one_plus = sq(add(&[one.clone(), x2.clone()])?)?; // Sqrt[1+x^2]
+    let minus_one = sq(sub(&x2, &one)?)?; // Sqrt[-1+x^2]
+    let inv = |e: &Basic| div(&one, e);
+    for (fam, table) in [
+        (
+            CIRC,
+            [
+                (x.clone(), one_minus.clone()),
+                (one_minus.clone(), x.clone()),
+                (div(x, &one_plus)?, inv(&one_plus)?),
+                (inv(&one_plus)?, div(x, &one_plus)?),
+                (inv(&one_minus)?, inv(x)?),
+                (inv(x)?, inv(&one_minus)?),
+            ],
+        ),
+        (
+            HYP,
+            [
+                (x.clone(), one_plus.clone()),
+                (minus_one.clone(), x.clone()),
+                (div(x, &one_minus)?, inv(&one_minus)?),
+                (inv(&minus_one)?, div(x, &minus_one)?),
+                (inv(&minus_one)?, inv(x)?),
+                (inv(x)?, inv(&one_plus)?),
+            ],
+        ),
+    ] {
+        if fam.member(v) {
+            let f = fun_of(v).expect("member");
+            let k = fam.0.iter().position(|g| *g == f).expect("member");
+            let (s, c) = &table[k];
+            return subst_for_trig(fam, u, s, c, &v.args()[0], x);
+        }
+    }
+    subst_for_aux(u, v, x)
+}

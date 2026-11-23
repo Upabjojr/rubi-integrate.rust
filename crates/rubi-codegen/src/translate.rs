@@ -126,6 +126,9 @@ struct PatternInfo {
     head_tests: Vec<(String, String)>,
     /// Variables bound to a head (`F_[...]`).
     head_vars: BTreeSet<String>,
+    /// Symbols bound outside the pattern (in a `MatchQ`: the rule's pattern
+    /// variables and `With` locals), matched as the literal values.
+    outer: HashSet<String>,
 }
 
 fn pattern_code(p: &FF, ctx: Ctx, info: &mut PatternInfo) -> Result<String, Skip> {
@@ -137,6 +140,7 @@ fn pattern_code(p: &FF, ctx: Ctx, info: &mut PatternInfo) -> Result<String, Skip
         FF::Atom(a) => Ok(match a.as_str() {
             "x" => "pat::x()".into(),
             "E" | "Pi" | "I" => format!("pat::lit({})", constant(a).expect("constant")),
+            _ if info.outer.contains(a.as_str()) => format!("pat::lit({}.clone())", var(a)),
             _ if a.contains('.') => return Err(Skip::Form("real number in pattern".into())),
             _ => format!("pat::symbol({a:?})"),
         }),
@@ -335,6 +339,45 @@ impl Emitter<'_> {
         Ok(format!("{{ {} {} }}", lets.join(" "), self.emit(body, &inner)?))
     }
 
+    /// `MatchQ[u, pattern]` / `MatchQ[u, pattern /; cond]`: the pattern's
+    /// variables are local to it; the rule's own variables are literals.
+    fn match_q(&self, subject: &FF, p: &FF, scope: &Scope) -> Result<String, Skip> {
+        let (pattern, cond) = if p.is("Condition") && p.args().len() == 2 { (&p.args()[0], Some(&p.args()[1])) } else { (p, None) };
+        let mut info = PatternInfo {
+            vars: BTreeSet::new(),
+            head_tests: Vec::new(),
+            head_vars: BTreeSet::new(),
+            outer: scope.locals.clone(),
+        };
+        let code = pattern_code(&normalize_pattern(pattern), Ctx::Other, &mut info)?;
+        let mut inner = scope.clone();
+        inner.locals.extend(info.vars.iter().cloned());
+        inner.locals.extend(info.head_vars.iter().cloned());
+        inner.heads.extend(info.head_vars.iter().cloned());
+        let mut checks = Vec::new();
+        for (v, h) in &info.head_tests {
+            let check = match h.as_str() {
+                "Symbol" => "symbol_q",
+                "Integer" => "integer_q",
+                "Rational" => "fraction_q",
+                other => return Err(Skip::Form(format!("head test {other}"))),
+            };
+            checks.push(format!("truth(&u::{check}(&[{}.clone()])?)", var(v)));
+        }
+        if let Some(c) = cond {
+            checks.push(self.truth(c, &inner)?);
+        }
+        if checks.is_empty() {
+            checks.push("true".into());
+        }
+        let lets: String = info.vars.iter().chain(info.head_vars.iter()).map(|v| format!("let {} = b.get({v:?})?; ", var(v))).collect();
+        Ok(format!(
+            "match_q(&{}, || {code}, |b: &Binds| -> R<bool> {{ {lets}Ok({}) }})?",
+            self.emit(subject, scope)?,
+            checks.join(" && ")
+        ))
+    }
+
     fn emit(&self, e: &FF, scope: &Scope) -> Result<String, Skip> {
         match e {
             FF::Atom(a) if is_integer(a) => Ok(int_literal(a)),
@@ -424,6 +467,31 @@ impl Emitter<'_> {
                         Ok(format!("complex({}, {})?", self.emit(&args[0], scope)?, self.emit(&args[1], scope)?))
                     }
                     "Int" => Ok(format!("u::int(&[{}])?", self.list(args, scope)?)),
+                    "MatchQ" if n == 2 => self.match_q(&args[0], &args[1], scope),
+                    "Sum" if n == 2 && args[1].is("List") && matches!(args[1].args().len(), 2 | 3) => {
+                        let it = args[1].args();
+                        let k = it[0].atom().ok_or_else(|| Skip::Form(format!("Sum index {e}")))?;
+                        let (lo, hi) = if it.len() == 3 {
+                            (self.emit(&it[1], scope)?, self.emit(&it[2], scope)?)
+                        } else {
+                            ("int(1)".to_string(), self.emit(&it[1], scope)?)
+                        };
+                        let mut inner = scope.clone();
+                        inner.locals.insert(k.to_string());
+                        let body = self.emit(&args[0], &inner)?;
+                        Ok(format!("sum_over(&{lo}, &{hi}, |{}: Basic| -> R<Basic> {{ Ok({body}) }})?", var(k)))
+                    }
+                    "ReplaceAll" if n == 2 => {
+                        let rules: Vec<&FF> = if args[1].is("List") { args[1].args().iter().collect() } else { vec![&args[1]] };
+                        let mut pairs = Vec::new();
+                        for r in rules {
+                            if !(r.is("Rule") || r.is("RuleDelayed")) || r.args().len() != 2 {
+                                return Err(Skip::Form(format!("ReplaceAll rule {r}")));
+                            }
+                            pairs.push(format!("({}, {})", self.emit(&r.args()[0], scope)?, self.emit(&r.args()[1], scope)?));
+                        }
+                        Ok(format!("replace_all(&{}, vec![{}])?", self.emit(&args[0], scope)?, pairs.join(", ")))
+                    }
                     "Pattern" | "Blank" | "Optional" | "Rule" | "RuleDelayed" | "ReplaceAll" | "Function" | "Slot"
                     | "Block" | "Do" | "For" | "While" | "Catch" | "Throw" | "Hold" | "HoldForm" => {
                         Err(Skip::Form(name.to_string()))
@@ -476,7 +544,7 @@ pub fn translate_rule(lhs: &FF, rhs: &FF, number: usize, ctx: &Context) -> Resul
     if !lhs.is("Int") || lhs.args().len() != 2 || lhs.args()[1].pattern_name() != Some("x") {
         return Err(Skip::NotIntRule);
     }
-    let mut info = PatternInfo { vars: BTreeSet::new(), head_tests: Vec::new(), head_vars: BTreeSet::new() };
+    let mut info = PatternInfo { vars: BTreeSet::new(), head_tests: Vec::new(), head_vars: BTreeSet::new(), outer: HashSet::new() };
     let pattern = pattern_code(&normalize_pattern(&lhs.args()[0]), Ctx::Other, &mut info)?;
     let mut all_vars = info.vars.clone();
     all_vars.extend(info.head_vars.iter().cloned());

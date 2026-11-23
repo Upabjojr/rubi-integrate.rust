@@ -166,10 +166,10 @@ fn c26_2(b: &Binds) -> R<bool> { let v_v = b.get("v")?; let v_w = b.get("w")?; O
 fn p26() -> Expr { pat::int_x(pat::times(vec![pat::opt("u", pat::int(1)), pat::call("ArcCot", vec![pat::plus(vec![pat::dot("v"), pat::times(vec![pat::opt("s", pat::int(1)), pat::power(pat::dot("w"), pat::lit(half()))])])])])) }
 fn r26(b: &Binds) -> R<Basic> { let v_s = b.get("s")?; let v_u = b.get("u")?; let v_v = b.get("v")?; Ok(plus(&[times(&[pi(), v_s.clone(), power(&int(4), &int(-1))?, u::int(&[v_u.clone(), x()])?])?, times(&[int(-1), times(&[int(1), power(&int(2), &int(-1))?, u::int(&[times(&[v_u.clone(), build("ArcTan", vec![v_v.clone()])?])?, x()])?])?])?])?) }
 
-// Rule 27: SKIPPED (missing utility function MatchQ)
+// Rule 27: SKIPPED (missing utility function InverseFunctionOfLinear)
 //   Int[Times[Pattern[u, Blank[]], Power[Pattern[v, Blank[]], Optional[Pattern[n, Blank[]]]]], Pattern[x, Blank[Symbol]]] := Condition[With[List[Set[tmp, InverseFunctionOfLinear[u, x]]], Condition[Times[Power[Times[Times[-1, Discriminant[v, x]], Power[Times[4, Coefficient[v, x, 2]], -1]], n], Power[Coef
 
-// Rule 28: SKIPPED (missing utility function MatchQ)
+// Rule 28: SKIPPED (missing utility function InverseFunctionOfLinear)
 //   Int[Times[Pattern[u, Blank[]], Power[Pattern[v, Blank[]], Optional[Pattern[n, Blank[]]]]], Pattern[x, Blank[Symbol]]] := Condition[With[List[Set[tmp, InverseFunctionOfLinear[u, x]]], Condition[Times[Times[-1, Power[Times[Times[-1, Discriminant[v, x]], Power[Times[4, Coefficient[v, x, 2]], -1]], n]],
 
 // Rule 29
@@ -434,16 +434,16 @@ fn c70_1(b: &Binds) -> R<bool> { let v_u = b.get("u")?; Ok(truth(&u::inverse_fun
 fn p70() -> Expr { pat::int_x(pat::call("ArcCot", vec![pat::dot("u")])) }
 fn r70(b: &Binds) -> R<Basic> { let v_u = b.get("u")?; Ok(plus(&[times(&[x(), build("ArcCot", vec![v_u.clone()])?])?, u::int(&[u::simplify_integrand(&[times(&[x(), u::d(&[v_u.clone(), x()])?, power(&plus(&[int(1), power(&v_u.clone(), &int(2))?])?, &int(-1))?])?, x()])?, x()])?])?) }
 
-// Rule 71: SKIPPED (missing utility function FunctionOfQ)
+// Rule 71: SKIPPED (missing utility function PowerVariableExpn)
 //   Int[Times[Power[Plus[Optional[Pattern[c, Blank[]]], Times[Optional[Pattern[d, Blank[]]], Pattern[x, Blank[]]]], Optional[Pattern[m, Blank[]]]], Plus[Optional[Pattern[a, Blank[]]], Times[Optional[Pattern[b, Blank[]]], ArcTan[Pattern[u, Blank[]]]]]], Pattern[x, Blank[Symbol]]] := Condition[Plus[Times[
 
-// Rule 72: SKIPPED (missing utility function FunctionOfQ)
+// Rule 72: SKIPPED (missing utility function PowerVariableExpn)
 //   Int[Times[Power[Plus[Optional[Pattern[c, Blank[]]], Times[Optional[Pattern[d, Blank[]]], Pattern[x, Blank[]]]], Optional[Pattern[m, Blank[]]]], Plus[Optional[Pattern[a, Blank[]]], Times[Optional[Pattern[b, Blank[]]], ArcCot[Pattern[u, Blank[]]]]]], Pattern[x, Blank[Symbol]]] := Condition[Plus[Times[
 
-// Rule 73: SKIPPED (missing utility function MatchQ)
+// Rule 73: SKIPPED (missing utility function FunctionOfLinear)
 //   Int[Times[Pattern[v, Blank[]], Plus[Optional[Pattern[a, Blank[]]], Times[Optional[Pattern[b, Blank[]]], ArcTan[Pattern[u, Blank[]]]]]], Pattern[x, Blank[Symbol]]] := Condition[With[List[Set[w, IntHide[v, x]]], Condition[Plus[Dist[Plus[a, Times[b, ArcTan[u]]], w, x], Times[-1, Times[b, Int[SimplifyIn
 
-// Rule 74: SKIPPED (missing utility function MatchQ)
+// Rule 74: SKIPPED (missing utility function FunctionOfLinear)
 //   Int[Times[Pattern[v, Blank[]], Plus[Optional[Pattern[a, Blank[]]], Times[Optional[Pattern[b, Blank[]]], ArcCot[Pattern[u, Blank[]]]]]], Pattern[x, Blank[Symbol]]] := Condition[With[List[Set[w, IntHide[v, x]]], Condition[Plus[Dist[Plus[a, Times[b, ArcCot[u]]], w, x], Times[b, Int[SimplifyIntegrand[Ti
 
 // Rule 75

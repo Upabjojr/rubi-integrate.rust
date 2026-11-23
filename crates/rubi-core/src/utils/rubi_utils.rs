@@ -433,3 +433,126 @@ pub fn expand_trig_reduce(a: &[Basic]) -> R<Basic> {
     let reduced = sympy_extras_core::simplify::fu::sincos_to_sum(&activate(&a[0])?)?;
     expand_expr(&reduced)
 }
+
+/// Rubi's `KnownTrigIntegrandQ[list, u, x]`: `u` is one of the trig
+/// integrands the rules for the inert functions `list` integrate directly.
+fn known_trig_integrand(list: &[&str], u: &Basic, x: &Basic) -> R<Basic> {
+    use crate::rule::pat::{lit, opt, plus, power, times, wild_head};
+    let pint = crate::rule::pat::int;
+    if *u == int(1) {
+        return Ok(tru());
+    }
+    let xv = x.clone();
+    let arg = || plus(vec![opt("e", pint(0)), times(vec![opt("f", pint(1)), lit(xv.clone())])]);
+    let fun = || wild_head("func", vec![arg()]);
+    let lin = |a: &str, b: &str| plus(vec![opt(a, pint(0)), times(vec![opt(b, pint(1)), fun()])]);
+    let base_m = || power(lin("a", "b"), opt("m", pint(1)));
+    let quad_ac = || plus(vec![opt("A", pint(0)), times(vec![opt("C", pint(1)), power(fun(), pint(2))])]);
+    let quad_abc = || {
+        plus(vec![
+            opt("A", pint(0)),
+            times(vec![opt("B", pint(1)), fun()]),
+            times(vec![opt("C", pint(1)), power(fun(), pint(2))]),
+        ])
+    };
+    let cond = |vars: &'static [&'static str]| {
+        let xv = x.clone();
+        move |b: &crate::rule::Binds| -> R<bool> {
+            let func = b.get("func")?;
+            let name = sympy_extras_core::core::printing::sstr(&func);
+            if !list.contains(&name.as_str()) {
+                return Ok(false);
+            }
+            for v in vars {
+                if !is_free(&b.get(v)?, &xv) {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        }
+    };
+    let tries: [(Box<dyn Fn() -> omnimatch::Expr>, &'static [&'static str]); 6] = [
+        (Box::new(base_m), &["a", "b", "e", "f", "m"]),
+        (Box::new(|| times(vec![base_m(), lin("A", "B")])), &["a", "b", "e", "f", "A", "B", "m"]),
+        (Box::new(quad_ac), &["e", "f", "A", "C"]),
+        (Box::new(quad_abc), &["e", "f", "A", "B", "C"]),
+        (Box::new(|| times(vec![base_m(), quad_ac()])), &["a", "b", "e", "f", "A", "C", "m"]),
+        (Box::new(|| times(vec![base_m(), quad_abc()])), &["a", "b", "e", "f", "A", "B", "C", "m"]),
+    ];
+    for (p, vars) in tries {
+        if truth(&match_q(u, p, cond(vars))?) {
+            return Ok(tru());
+        }
+    }
+    Ok(fls())
+}
+
+/// `KnownSineIntegrandQ[u, x]`.
+pub fn known_sine_integrand_q(a: &[Basic]) -> R<Basic> {
+    known_trig_integrand(&["sin", "cos"], &a[0], &a[1])
+}
+
+/// `KnownTangentIntegrandQ[u, x]`.
+pub fn known_tangent_integrand_q(a: &[Basic]) -> R<Basic> {
+    known_trig_integrand(&["tan"], &a[0], &a[1])
+}
+
+/// `KnownCotangentIntegrandQ[u, x]`.
+pub fn known_cotangent_integrand_q(a: &[Basic]) -> R<Basic> {
+    known_trig_integrand(&["cot"], &a[0], &a[1])
+}
+
+/// `KnownSecantIntegrandQ[u, x]`.
+pub fn known_secant_integrand_q(a: &[Basic]) -> R<Basic> {
+    known_trig_integrand(&["sec", "csc"], &a[0], &a[1])
+}
+
+fn each_item(u: &Basic, f: &dyn Fn(&Basic) -> R<bool>) -> R<Basic> {
+    for v in items(u) {
+        if !f(&v)? {
+            return Ok(fls());
+        }
+    }
+    Ok(tru())
+}
+
+/// `TrinomialMatchQ[u, x]`: `u` matches `a + b*x^n + c*x^(2n)`.
+pub fn trinomial_match_q(a: &[Basic]) -> R<Basic> {
+    use crate::rule::pat::{lit, opt, plus, power, times};
+    let pint = crate::rule::pat::int;
+    let x = a[1].clone();
+    each_item(&a[0], &|u| {
+        let xp = x.clone();
+        let p = move || {
+            plus(vec![
+                opt("a", pint(0)),
+                times(vec![opt("b", pint(1)), power(lit(xp.clone()), opt("n", pint(1)))]),
+                times(vec![opt("c", pint(1)), power(lit(xp.clone()), opt("j", pint(1)))]),
+            ])
+        };
+        let x = x.clone();
+        let r = match_q(u, p, move |b| {
+            for v in ["a", "b", "c", "n"] {
+                if !is_free(&b.get(v)?, &x) {
+                    return Ok(false);
+                }
+            }
+            is_zero(&sub(&b.get("j")?, &mul(&[int(2), b.get("n")?])?)?)
+        })?;
+        Ok(truth(&r))
+    })
+}
+
+/// `MonomialQ[u, x]`: `u` matches `a*x^n`.
+pub fn monomial_q(a: &[Basic]) -> R<Basic> {
+    use crate::rule::pat::{lit, opt, power, times};
+    let pint = crate::rule::pat::int;
+    let x = a[1].clone();
+    each_item(&a[0], &|u| {
+        let xp = x.clone();
+        let p = move || times(vec![opt("a", pint(1)), power(lit(xp.clone()), opt("n", pint(1)))]);
+        let x = x.clone();
+        let r = match_q(u, p, move |b| Ok(is_free(&b.get("a")?, &x) && is_free(&b.get("n")?, &x)))?;
+        Ok(truth(&r))
+    })
+}

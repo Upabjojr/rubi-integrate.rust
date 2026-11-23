@@ -144,3 +144,60 @@ pub fn arity(a: &[Basic], n: usize, name: &str) -> R<()> {
         Err(RubiError::Type(format!("{name} with {} arguments", a.len())))
     }
 }
+
+/// `ReplaceAll[u, {a -> b, ...}]`: the rules applied simultaneously and
+/// structurally (Mathematica's `/.`), the result evaluated.
+pub fn replace_all(u: &Basic, rules: Vec<(Basic, Basic)>) -> R<Basic> {
+    let map: std::collections::HashMap<Basic, Basic> = rules.into_iter().collect();
+    Ok(sympy_extras_core::core::function::xreplace_evaluated(u, &map)?)
+}
+
+/// `MatchQ[u, pattern /; cond]`: whether some match of `pattern` (built by
+/// `pattern`, its variables local to the `MatchQ`) against `u` satisfies
+/// `cond`.
+pub fn match_q(
+    u: &Basic,
+    pattern: impl Fn() -> omnimatch::Expr,
+    cond: impl Fn(&crate::rule::Binds) -> R<bool>,
+) -> R<Basic> {
+    let Ok(subject) = crate::expr::to_expr(u) else { return Ok(fls()) };
+    let pattern = omnimatch::Pattern::new(pattern());
+    let mut found = false;
+    let _ = omnimatch::for_each_match(&subject, &pattern, &mut |subst| {
+        let mut binds = crate::rule::Binds::default();
+        for (name, value) in subst.iter() {
+            match crate::expr::from_replacement(value) {
+                Ok(v) => {
+                    binds.0.insert(name.clone(), v);
+                }
+                Err(_) => return std::ops::ControlFlow::Continue(()),
+            }
+        }
+        if cond(&binds).unwrap_or(false) {
+            found = true;
+            std::ops::ControlFlow::Break(())
+        } else {
+            std::ops::ControlFlow::Continue(())
+        }
+    });
+    Ok(boolean(found))
+}
+
+/// `Sum[f[k], {k, lo, hi}]` over integer bounds.
+pub fn sum_over(lo: &Basic, hi: &Basic, f: impl Fn(Basic) -> R<Basic>) -> R<Basic> {
+    let bound = |e: &Basic| -> R<i64> {
+        match e.head() {
+            Head::Rational { value, .. } if value.is_int() => sympy_extras_core::numbers::numer(value)
+                .to_string()
+                .parse::<i64>()
+                .map_err(|_| RubiError::Type("Sum bound too large".into())),
+            _ => Err(RubiError::Type(format!("Sum over a non-integer bound {e:?}"))),
+        }
+    };
+    let (lo, hi) = (bound(lo)?, bound(hi)?);
+    if hi - lo > 10_000 {
+        return Err(RubiError::Type("Sum of too many terms".into()));
+    }
+    let terms: Vec<Basic> = (lo..=hi).map(|k| f(Basic::int(k))).collect::<R<_>>()?;
+    Ok(add(&terms)?)
+}

@@ -79,7 +79,7 @@ fn c12_3(b: &Binds) -> R<bool> { let v_m = b.get("m")?; Ok(truth(&u::i_gt_q(&[v_
 fn p12() -> Expr { pat::int_x(pat::times(vec![pat::power(pat::plus(vec![pat::opt("c", pat::int(0)), pat::times(vec![pat::opt("d", pat::int(1)), pat::x()])]), pat::opt("m", pat::int(1))), pat::power(pat::plus(vec![pat::dot("a"), pat::times(vec![pat::opt("b", pat::int(1)), pat::call("csc", vec![pat::plus(vec![pat::opt("e", pat::int(0)), pat::times(vec![pat::opt("f", pat::int(1)), pat::x()])])])])]), pat::opt("n", pat::int(1)))])) }
 fn r12(b: &Binds) -> R<Basic> { let v_a = b.get("a")?; let v_b = b.get("b")?; let v_c = b.get("c")?; let v_d = b.get("d")?; let v_e = b.get("e")?; let v_f = b.get("f")?; let v_m = b.get("m")?; let v_n = b.get("n")?; Ok(u::int(&[u::expand_integrand(&[power(&plus(&[v_c.clone(), times(&[v_d.clone(), x()])?])?, &v_m.clone())?, times(&[power(&build("Sin", vec![plus(&[v_e.clone(), times(&[v_f.clone(), x()])?])?])?, &times(&[int(-1), v_n.clone()])?)?, power(&power(&plus(&[v_b.clone(), times(&[v_a.clone(), build("Sin", vec![plus(&[v_e.clone(), times(&[v_f.clone(), x()])?])?])?])?])?, &times(&[int(-1), v_n.clone()])?)?, &int(-1))?])?, x()])?, x()])?) }
 
-// Rule 13: SKIPPED (missing utility function MatchQ)
+// Rule 13: SKIPPED (unsupported form: complex Complex[0, Pattern[j, Blank[]]])
 //   Int[Times[Power[Plus[Optional[Pattern[c, Blank[]]], Times[Optional[Pattern[d, Blank[]]], Pattern[x, Blank[]]]], Optional[Pattern[m, Blank[]]]], Power[csc[Plus[Optional[Pattern[e, Blank[]]], Times[Optional[Pattern[f, Blank[]]], Pattern[x, Blank[]]]]], Optional[Pattern[n, Blank[]]]]], Pattern[x, Blank
 
 // Rule 14
