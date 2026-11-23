@@ -275,7 +275,7 @@ pub fn sum_simpler_q(a: &[Basic]) -> R<Basic> {
         }
         return b(*uu >= -vv.clone());
     }
-    b(sum_simpler_aux(&expand_expr(u)?, &expand_expr(v)?)?)
+    b(sum_simpler_aux(&expand_mma(u)?, &expand_mma(v)?)?)
 }
 
 pub fn inverse_function_q(a: &[Basic]) -> R<Basic> {

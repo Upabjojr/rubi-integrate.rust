@@ -194,6 +194,7 @@ pub fn to_expr(e: &Basic) -> R<Expr> {
         Head::Mul => op("Times", ops(e.args())?),
         Head::Pow => op("Power", ops(e.args())?),
         Head::Function(Function::Exp) => op("Power", vec![Expr::atom("E"), to_expr(&e.args()[0])?]),
+        Head::Function(Function::UpperGamma) => op("Gamma", ops(e.args())?),
         Head::Function(f) => match function_name(*f) {
             Some(name) => op(name, ops(e.args())?),
             None => return Err(RubiError::Type(format!("no Mathematica name for {f:?}"))),
@@ -266,6 +267,14 @@ pub fn build(name: &str, args: Vec<Basic>) -> R<Basic> {
         "Power" if args.len() == 1 => args.into_iter().next().expect("one operand"),
         "Power" => pow(&args[0], &args[1])?,
         "List" => Basic::new(Head::Tuple, args),
+        // Gamma[a, z] is the upper incomplete gamma function (sympy-extras-core's
+        // uppergamma), Gamma[a, z0, z1] = Gamma[a, z0] - Gamma[a, z1]
+        "Gamma" if args.len() == 2 => sympy_extras_core::functions::apply_function(Function::UpperGamma, &args)?,
+        "Gamma" if args.len() == 3 => {
+            let g0 = sympy_extras_core::functions::apply_function(Function::UpperGamma, &[args[0].clone(), args[1].clone()])?;
+            let g1 = sympy_extras_core::functions::apply_function(Function::UpperGamma, &[args[0].clone(), args[2].clone()])?;
+            sympy_extras_core::core::add::sub(&g0, &g1)?
+        }
         _ => match named_function(name) {
             Some(f) => sympy_extras_core::functions::apply_function(f, &args)?,
             None => apply_undefined(name, args),

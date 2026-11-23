@@ -14,7 +14,8 @@
 //! a correct result is also `optimal` when its leaf count is at most Rubi's.
 //! `--stride K` takes every K-th case (a sample of the whole suite).
 //! All the mathematics is sympy-extras-core's. Writes `SCORECARD.md` and
-//! `failures.tsv` in `--out`.
+//! `failures.tsv` in `--out`. The limit is of CPU time: a case that runs out
+//! of (wall-clock) time while starved by the machine's load runs again.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -107,6 +108,34 @@ fn vanishes(d: &Basic, f: &Basic) -> Option<bool> {
     decided
 }
 
+/// The CPU time of this thread, in seconds (Linux `/proc/thread-self/stat`,
+/// clock ticks of 10 ms); `None` elsewhere.
+fn thread_cpu() -> Option<f64> {
+    let stat = fs::read_to_string("/proc/thread-self/stat").ok()?;
+    let fields: Vec<&str> = stat.rsplit_once(')')?.1.split_whitespace().collect();
+    let ticks: f64 = fields.get(11)?.parse::<f64>().ok()? + fields.get(12)?.parse::<f64>().ok()?;
+    Some(ticks / 100.0)
+}
+
+/// `run` with a CPU-time budget: sympy-extras-core's deadlines are wall
+/// clock, so on a loaded machine a case can run out of time with little CPU
+/// used. Such a case runs again with its limit stretched by the wall/CPU
+/// ratio (at most 4 times), so that results do not depend on the load.
+fn run_cpu(case: &Case, limit: f64, retried: &AtomicUsize) -> Outcome {
+    let (t, c) = (Instant::now(), thread_cpu());
+    let o = run(case, limit);
+    if o.class != Class::Budget {
+        return o;
+    }
+    let (Some(c0), Some(c1)) = (c, thread_cpu()) else { return o };
+    let (wall, cpu) = (t.elapsed().as_secs_f64(), (c1 - c0).max(0.01));
+    if cpu >= 0.8 * limit {
+        return o;
+    }
+    retried.fetch_add(1, Ordering::SeqCst);
+    run(case, limit * (wall / cpu).min(4.0))
+}
+
 fn run(case: &Case, limit: f64) -> Outcome {
     let parsed = (|| -> Option<(Basic, Basic, Option<Basic>)> {
         let f = parse(&case.integrand, true).ok()?;
@@ -172,6 +201,7 @@ fn main() {
         .collect();
     eprintln!("{} cases, {threads} threads, {limit} s each", cases.len());
 
+    let retried = AtomicUsize::new(0);
     let next = AtomicUsize::new(0);
     let done = AtomicUsize::new(0);
     let outcomes: Mutex<Vec<Option<Outcome>>> = Mutex::new((0..cases.len()).map(|_| None).collect());
@@ -190,7 +220,7 @@ fn main() {
                     if verbose {
                         eprintln!("start {i} {}", cases[i].integrand);
                     }
-                    let o = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&cases[i], limit)))
+                    let o = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_cpu(&cases[i], limit, &retried)))
                         .unwrap_or(Outcome { class: Class::Error, optimal: false, result: "panic".into() });
                     if verbose {
                         eprintln!("done {i} {:?} {:.2?}", o.class, t.elapsed());
@@ -218,9 +248,10 @@ fn main() {
         }
     }
     let mut md = format!(
-        "# Scorecard\n\n{} cases of the Rubi test suite, {limit} s each ({:.0?} with {threads} threads).\n\n| section | cases | correct | optimal | unverified | wrong | unevaluated | budget | error | parse |\n|---|---|---|---|---|---|---|---|---|---|\n",
+        "# Scorecard\n\n{} cases of the Rubi test suite, {limit} s of CPU each ({:.0?} with {threads} threads; {} budget cases starved by the load ran again with a longer wall-clock limit).\n\n| section | cases | correct | optimal | unverified | wrong | unevaluated | budget | error | parse |\n|---|---|---|---|---|---|---|---|---|---|\n",
         cases.len(),
-        start.elapsed()
+        start.elapsed(),
+        retried.load(Ordering::SeqCst)
     );
     let pct = |n: usize, d: usize| if d == 0 { 0.0 } else { 100.0 * n as f64 / d as f64 };
     let total = table.remove("TOTAL");

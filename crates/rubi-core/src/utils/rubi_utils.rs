@@ -182,7 +182,7 @@ pub fn nonnumeric_factors(a: &[Basic]) -> R<Basic> {
     }
     let n = numeric_factor_of(u)?;
     if u.is_add() {
-        return expand_expr(&div(u, &n)?);
+        return expand_mma(&div(u, &n)?);
     }
     Ok(div(u, &n)?)
 }
@@ -215,7 +215,7 @@ pub fn expand_to_sum(a: &[Basic]) -> R<Basic> {
     if let Some((p, q, n)) = binomial_parts(u, x)? {
         return Ok(add(&[p, mul(&[q, pow(x, &n)?])?])?);
     }
-    expand_expr(u)
+    expand_mma(u)
 }
 
 /// `ExpandIntegrand[u, x]`: `u` as a sum of simpler terms;
@@ -230,7 +230,7 @@ pub fn expand_integrand(a: &[Basic]) -> R<Basic> {
         return distribute(u, &w, x);
     }
     let (u, x) = (&a[0], &a[1]);
-    let e = expand_expr(u)?;
+    let e = expand_mma(u)?;
     if e.is_add() {
         return Ok(e);
     }
@@ -431,7 +431,7 @@ pub fn expand_trig_reduce(a: &[Basic]) -> R<Basic> {
         return Ok(mul(&[a[0].clone(), w])?);
     }
     let reduced = sympy_extras_core::simplify::fu::sincos_to_sum(&activate(&a[0])?)?;
-    expand_expr(&reduced)
+    expand_mma(&reduced)
 }
 
 /// Rubi's `KnownTrigIntegrandQ[list, u, x]`: `u` is one of the trig

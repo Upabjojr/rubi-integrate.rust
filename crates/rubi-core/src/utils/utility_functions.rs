@@ -228,7 +228,7 @@ pub fn split_power(term: &Basic, x: &Basic) -> R<Option<(Basic, Basic)>> {
 
 /// `Expand[u]`.
 pub fn expand(a: &[Basic]) -> R<Basic> {
-    expand_expr(&a[0])
+    expand_mma(&a[0])
 }
 
 /// `Together[u]`.
@@ -1626,4 +1626,195 @@ fn subst_for3(v: &Basic, u: &Basic, x: &Basic) -> R<Basic> {
         }
     }
     subst_for_aux(u, v, x)
+}
+
+/// Mathematica's `Expand[u]`: products and positive integer powers of sums
+/// multiplied out at the top level, with sympy-extras-core's non-deep
+/// `expand_multinomial` and `expand_mul` (the latter on the sums of a product
+/// alone). Negative and fractional powers
+/// (denominators, roots) and the arguments of functions are left alone;
+/// sympy-extras-core's `expand_method` (SymPy's `expand`) also multiplies out
+/// denominators: `1/(a + x)**2` becomes `1/(a**2 + 2*a*x + x**2)`.
+pub fn expand_mma(u: &Basic) -> R<Basic> {
+    use sympy_extras_core::core::function::{expand_mul, expand_multinomial};
+    if u.is_add() {
+        let ts: Vec<Basic> = u.args().iter().map(expand_mma).collect::<R<_>>()?;
+        return Ok(add(&ts)?);
+    }
+    if u.is_mul() {
+        // the sums multiplied out by expand_mul (on the sums alone: it also
+        // distributes inside a denominator that is a product, as SymPy's),
+        // then each term times the other factors
+        let fs: Vec<Basic> = u.args().iter().map(expand_mma).collect::<R<_>>()?;
+        let (sums, others): (Vec<Basic>, Vec<Basic>) = fs.into_iter().partition(|f| f.is_add());
+        let rest = mul(&others)?;
+        if sums.is_empty() {
+            return Ok(rest);
+        }
+        let product = expand_mul(&mul(&sums)?, false)?;
+        if !product.is_add() {
+            return Ok(mul(&[product, rest])?);
+        }
+        let ts: Vec<Basic> = product.args().iter().map(|t| mul(&[t.clone(), rest.clone()])).collect::<Result<_, _>>()?;
+        return Ok(add(&ts)?);
+    }
+    if u.is_pow() && rational(&u.args()[1]).is_some_and(|r| r.is_int() && *r > Rat::from(1)) {
+        let b = expand_mma(&u.args()[0])?;
+        return Ok(expand_multinomial(&pow(&b, &u.args()[1])?, false)?);
+    }
+    Ok(u.clone())
+}
+
+// ---- FunctionOfExponential (Rubi's fluid variables $base$, $expon$ and
+// $exponFlag$ become a state passed along)
+
+#[derive(Default)]
+struct ExponState {
+    base: Option<Basic>,
+    expon: Option<Basic>,
+    flag: bool,
+}
+
+fn coeff(u: &Basic, x: &Basic, k: i64) -> R<Basic> {
+    coefficient(&[u.clone(), x.clone(), super::base::int(k)])
+}
+
+fn log_of(u: &Basic) -> R<Basic> {
+    Ok(sympy_extras_core::functions::apply_function(Function::Log, std::slice::from_ref(u))?)
+}
+
+fn is_linear(u: &Basic, x: &Basic) -> R<bool> {
+    Ok(poly_degree(u, x)? == Some(1))
+}
+
+fn is_pos_int(u: &Basic) -> bool {
+    rational(u).is_some_and(|r| r.is_int() && *r > Rat::from(0))
+}
+
+/// `FunctionOfExponentialTestAux[base, expon, x]`.
+fn expon_test_aux(st: &mut ExponState, base: &Basic, expon: &Basic, x: &Basic) -> R<bool> {
+    let (Some(b0), Some(e0)) = (st.base.clone(), st.expon.clone()) else {
+        st.base = Some(base.clone());
+        st.expon = Some(expon.clone());
+        return Ok(true);
+    };
+    let ratio = |c: i64| -> R<Basic> {
+        simplify_small(&div(&mul(&[log_of(base)?, coeff(expon, x, c)?])?, &mul(&[log_of(&b0)?, coeff(&e0, x, c)?])?)?)
+    };
+    let mut tmp = ratio(1)?;
+    if !is_rational_number(&tmp) {
+        return Ok(false);
+    }
+    let swap = is_pos_int(base) && is_pos_int(&b0) && rational(base) < rational(&b0);
+    let constant_free = is_zero(&coeff(&e0, x, 0)?)?;
+    let differs = constant_free || !is_zero(&sub(&tmp, &ratio(0)?)?)?;
+    if swap {
+        st.base = Some(base.clone());
+        st.expon = Some(expon.clone());
+        tmp = div(&Basic::one(), &tmp)?;
+    }
+    let den = Basic::from_rational(Rat::from(denom(rational(&tmp).expect("rational"))));
+    let e = st.expon.clone().expect("set");
+    let mut e = if differs { div(&mul(&[coeff(&e, x, 1)?, x.clone()])?, &den)? } else { div(&e, &den)? };
+    if rational(&tmp).is_some_and(|t| *t < Rat::from(0)) && truth(&neg_q(&[coeff(&e, x, 1)?])?) {
+        e = mul(&[super::base::int(-1), e])?;
+    }
+    st.expon = Some(e);
+    Ok(true)
+}
+
+/// `FunctionOfExponentialTest[u, x]`.
+fn expon_test(st: &mut ExponState, u: &Basic, x: &Basic) -> R<bool> {
+    if is_free(u, x) {
+        return Ok(true);
+    }
+    if u == x || calculus_q(u) {
+        return Ok(false);
+    }
+    if let Some((b, e)) = power_parts(u) {
+        if is_free(&b, x) && is_linear(&e, x)? {
+            st.flag = true;
+            return expon_test_aux(st, &b, &e, x);
+        }
+    }
+    if HYP.member(u) && is_linear(&u.args()[0], x)? {
+        return expon_test_aux(st, &e_(), &u.args()[0], x);
+    }
+    if let Some((b, e)) = power_parts(u) {
+        if is_free(&b, x) && e.is_add() {
+            let (first, rest) = (e.args()[0].clone(), add(&e.args()[1..].to_vec())?);
+            return Ok(expon_test(st, &pow(&b, &first)?, x)? && expon_test(st, &pow(&b, &rest)?, x)?);
+        }
+    }
+    for a in u.args() {
+        if !expon_test(st, a, x)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// `FunctionOfExponentialQ[u, x]`: `u` is a function of `F^v` with `v`
+/// linear in `x`, and has an explicit exponential.
+pub fn function_of_exponential_q(a: &[Basic]) -> R<Basic> {
+    let mut st = ExponState::default();
+    Ok(boolean(expon_test(&mut st, &a[0], &a[1])? && st.flag))
+}
+
+/// `FunctionOfExponential[u, x]`: the `F^v` of which `u` is a function.
+pub fn function_of_exponential(a: &[Basic]) -> R<Basic> {
+    let mut st = ExponState::default();
+    expon_test(&mut st, &a[0], &a[1])?;
+    match (st.base, st.expon) {
+        (Some(b), Some(e)) => Ok(pow(&b, &e)?),
+        _ => Err(RubiError::ConditionFailed),
+    }
+}
+
+/// `FunctionOfExponentialFunctionAux[u, x]`: `F^v` replaced by `x`.
+fn expon_function_aux(st: &ExponState, u: &Basic, x: &Basic) -> R<Basic> {
+    if u.args().is_empty() {
+        return Ok(u.clone());
+    }
+    let (b0, e0) = (st.base.clone().ok_or(RubiError::ConditionFailed)?, st.expon.clone().ok_or(RubiError::ConditionFailed)?);
+    let scale = |c: &Basic| -> R<Basic> { simplify_small(&div(c, &mul(&[log_of(&b0)?, coeff(&e0, x, 1)?])?)?) };
+    if let Some((b, e)) = power_parts(u) {
+        if is_free(&b, x) && is_linear(&e, x)? {
+            let t = pow(x, &scale(&mul(&[log_of(&b)?, coeff(&e, x, 1)?])?)?)?;
+            return if is_zero(&coeff(&e0, x, 0)?)? { Ok(mul(&[pow(&b, &coeff(&e, x, 0)?)?, t])?) } else { Ok(t) };
+        }
+    }
+    if HYP.member(u) && is_linear(&u.args()[0], x)? {
+        let t = pow(x, &scale(&coeff(&u.args()[0], x, 1)?)?)?;
+        let one = Basic::one();
+        let half = super::base::half();
+        let inv = div(&one, &t)?;
+        let f = fun_of(u).expect("member");
+        let k = HYP.0.iter().position(|g| *g == f).expect("member");
+        let (p, m) = (add(&[t.clone(), inv.clone()])?, sub(&t, &inv)?);
+        return Ok(match k {
+            SIN => sub(&mul(&[half.clone(), t.clone()])?, &mul(&[half, inv])?)?,
+            COS => add(&[mul(&[half.clone(), t.clone()])?, mul(&[half, inv])?])?,
+            TAN => div(&m, &p)?,
+            COT => div(&p, &m)?,
+            SEC => div(&super::base::int(2), &p)?,
+            _ => div(&super::base::int(2), &m)?,
+        });
+    }
+    if let Some((b, e)) = power_parts(u) {
+        if is_free(&b, x) && e.is_add() {
+            let (first, rest) = (e.args()[0].clone(), add(&e.args()[1..].to_vec())?);
+            return Ok(mul(&[expon_function_aux(st, &pow(&b, &first)?, x)?, expon_function_aux(st, &pow(&b, &rest)?, x)?])?);
+        }
+    }
+    let args: Vec<Basic> = u.args().iter().map(|t| expon_function_aux(st, t, x)).collect::<R<_>>()?;
+    Ok(sympy_extras_core::core::function::rebuild_evaluated(u, args)?)
+}
+
+/// `FunctionOfExponentialFunction[u, x]`: `u` with its `F^v` replaced by `x`.
+pub fn function_of_exponential_function(a: &[Basic]) -> R<Basic> {
+    let mut st = ExponState::default();
+    expon_test(&mut st, &a[0], &a[1])?;
+    let r = expon_function_aux(&st, &a[0], &a[1])?;
+    super::rubi_utils::simplify_integrand(&[r, a[1].clone()])
 }
