@@ -6,17 +6,280 @@
 
 pub use rubi_rules_base::{helpers, prelude};
 
-/// The rules, one module per Rubi rule file (each section is a crate).
+/// The rules, one module per Rubi rule file (compiled in the chunk crates of
+/// `crates/rubi-rules-sections`).
 pub mod rules {
-    pub use rubi_rules_r1 as r_1_algebraic_functions;
-    pub use rubi_rules_r9 as r_9_miscellaneous;
-    pub use rubi_rules_r2 as r_2_exponentials;
-    pub use rubi_rules_r3 as r_3_logarithms;
-    pub use rubi_rules_r4 as r_4_trig_functions;
-    pub use rubi_rules_r5 as r_5_inverse_trig_functions;
-    pub use rubi_rules_r6 as r_6_hyperbolic_functions;
-    pub use rubi_rules_r7 as r_7_inverse_hyperbolic_functions;
-    pub use rubi_rules_r8 as r_8_special_functions;
+    pub mod r_1_algebraic_functions {
+        pub mod r_1_1_binomial_products {
+            pub mod r_1_1_1_linear {
+                pub use rubi_rules_r1_01::r_1_1_1_1;
+                pub use rubi_rules_r1_01::r_1_1_1_2;
+                pub use rubi_rules_r1_01::r_1_1_1_3;
+                pub use rubi_rules_r1_01::r_1_1_1_4;
+                pub use rubi_rules_r1_14::r_1_1_1_7;
+                pub use rubi_rules_r1_14::r_1_1_1_6;
+                pub use rubi_rules_r1_14::r_1_1_1_5;
+            }
+            pub mod r_1_1_2_quadratic {
+                pub use rubi_rules_r1_01::r_1_1_2_1;
+                pub use rubi_rules_r1_02::r_1_1_2_2;
+                pub use rubi_rules_r1_02::r_1_1_2_3;
+                pub use rubi_rules_r1_02::r_1_1_2_4;
+                pub use rubi_rules_r1_02::r_1_1_2_5;
+                pub use rubi_rules_r1_03::r_1_1_2_6;
+                pub use rubi_rules_r1_03::r_1_1_2_7;
+                pub use rubi_rules_r1_03::r_1_1_2_8;
+                pub use rubi_rules_r1_04::r_1_1_2_9;
+                pub use rubi_rules_r1_16::r_1_1_2_11;
+                pub use rubi_rules_r1_16::r_1_1_2_10;
+                pub use rubi_rules_r1_16::r_1_1_2_14;
+                pub use rubi_rules_r1_16::r_1_1_2_13;
+                pub use rubi_rules_r1_16::r_1_1_2_12;
+            }
+            pub mod r_1_1_3_general {
+                pub use rubi_rules_r1_04::r_1_1_3_1;
+                pub use rubi_rules_r1_05::r_1_1_3_2;
+                pub use rubi_rules_r1_05::r_1_1_3_3;
+                pub use rubi_rules_r1_06::r_1_1_3_4;
+                pub use rubi_rules_r1_06::r_1_1_3_5;
+                pub use rubi_rules_r1_06::r_1_1_3_6;
+                pub use rubi_rules_r1_16::r_1_1_3_8;
+                pub use rubi_rules_r1_16::r_1_1_3_7;
+            }
+            pub mod r_1_1_4_improper {
+                pub use rubi_rules_r1_13::r_1_1_4_1;
+                pub use rubi_rules_r1_13::r_1_1_4_2;
+                pub use rubi_rules_r1_13::r_1_1_4_3;
+                pub use rubi_rules_r1_16::r_1_1_4_4;
+            }
+        }
+        pub mod r_1_2_trinomial_products {
+            pub mod r_1_2_1_quadratic {
+                pub use rubi_rules_r1_07::r_1_2_1_1;
+                pub use rubi_rules_r1_07::r_1_2_1_2;
+                pub use rubi_rules_r1_08::r_1_2_1_3;
+                pub use rubi_rules_r1_08::r_1_2_1_4;
+                pub use rubi_rules_r1_09::r_1_2_1_5;
+                pub use rubi_rules_r1_15::r_1_2_1_9;
+                pub use rubi_rules_r1_15::r_1_2_1_8;
+                pub use rubi_rules_r1_15::r_1_2_1_7;
+                pub use rubi_rules_r1_15::r_1_2_1_6;
+            }
+            pub mod r_1_2_2_quartic {
+                pub use rubi_rules_r1_09::r_1_2_2_1;
+                pub use rubi_rules_r1_09::r_1_2_2_2;
+                pub use rubi_rules_r1_10::r_1_2_2_3;
+                pub use rubi_rules_r1_11::r_1_2_2_4;
+                pub use rubi_rules_r1_15::r_1_2_2_6;
+                pub use rubi_rules_r1_15::r_1_2_2_5;
+                pub use rubi_rules_r1_15::r_1_2_2_7;
+                pub use rubi_rules_r1_15::r_1_2_2_8;
+            }
+            pub mod r_1_2_3_general {
+                pub use rubi_rules_r1_11::r_1_2_3_1;
+                pub use rubi_rules_r1_11::r_1_2_3_2;
+                pub use rubi_rules_r1_12::r_1_2_3_3;
+                pub use rubi_rules_r1_13::r_1_2_3_4;
+                pub use rubi_rules_r1_16::r_1_2_3_6;
+                pub use rubi_rules_r1_16::r_1_2_3_5;
+            }
+            pub mod r_1_2_4_improper {
+                pub use rubi_rules_r1_13::r_1_2_4_1;
+                pub use rubi_rules_r1_14::r_1_2_4_2;
+                pub use rubi_rules_r1_14::r_1_2_4_3;
+                pub use rubi_rules_r1_14::r_1_2_4_4;
+            }
+        }
+        pub mod r_1_4_miscellaneous {
+            pub use rubi_rules_r1_14::r_1_4_1;
+            pub use rubi_rules_r1_14::r_1_4_2;
+            pub use rubi_rules_r1_17::r_1_4_3;
+        }
+        pub mod r_1_3_polynomial_products {
+            pub use rubi_rules_r1_16::r_1_3_3;
+            pub use rubi_rules_r1_17::r_1_3_1;
+            pub use rubi_rules_r1_17::r_1_3_2;
+            pub use rubi_rules_r1_17::r_1_3_4;
+        }
+    }
+    pub mod r_9_miscellaneous {
+        pub use rubi_rules_r9::r_9_2;
+        pub use rubi_rules_r9::r_9_1;
+        pub use rubi_rules_r9::r_9_3;
+    }
+    pub mod r_2_exponentials {
+        pub use rubi_rules_r2::r_2_1;
+        pub use rubi_rules_r2::r_2_2;
+        pub use rubi_rules_r2::r_2_3;
+    }
+    pub mod r_3_logarithms {
+        pub use rubi_rules_r3_01::r_3_1_1;
+        pub use rubi_rules_r3_01::r_3_1_2;
+        pub use rubi_rules_r3_01::r_3_1_3;
+        pub use rubi_rules_r3_01::r_3_1_4;
+        pub use rubi_rules_r3_01::r_3_1_5;
+        pub use rubi_rules_r3_01::r_3_3;
+        pub use rubi_rules_r3_01::r_3_4;
+        pub use rubi_rules_r3_02::r_3_2_1;
+        pub use rubi_rules_r3_02::r_3_2_2;
+        pub use rubi_rules_r3_02::r_3_2_3;
+        pub use rubi_rules_r3_02::r_3_5;
+    }
+    pub mod r_4_trig_functions {
+        pub mod r_4_1_sine {
+            pub use rubi_rules_r4_01::r_4_1_0_1;
+            pub use rubi_rules_r4_01::r_4_1_0_2;
+            pub use rubi_rules_r4_01::r_4_1_0_3;
+            pub use rubi_rules_r4_01::r_4_1_1_1;
+            pub use rubi_rules_r4_01::r_4_1_1_2;
+            pub use rubi_rules_r4_01::r_4_1_1_3;
+            pub use rubi_rules_r4_02::r_4_1_2_1;
+            pub use rubi_rules_r4_03::r_4_1_2_2;
+            pub use rubi_rules_r4_03::r_4_1_2_3;
+            pub use rubi_rules_r4_04::r_4_1_3_1;
+            pub use rubi_rules_r4_04::r_4_1_4_1;
+            pub use rubi_rules_r4_04::r_4_1_4_2;
+            pub use rubi_rules_r4_04::r_4_1_5;
+            pub use rubi_rules_r4_05::r_4_1_6;
+            pub use rubi_rules_r4_05::r_4_1_7;
+            pub use rubi_rules_r4_05::r_4_1_8;
+            pub use rubi_rules_r4_05::r_4_1_9;
+            pub use rubi_rules_r4_06::r_4_1_10;
+            pub use rubi_rules_r4_06::r_4_1_11;
+            pub use rubi_rules_r4_06::r_4_1_12;
+            pub use rubi_rules_r4_06::r_4_1_13;
+        }
+        pub mod r_4_3_tangent {
+            pub use rubi_rules_r4_06::r_4_3_1_1;
+            pub use rubi_rules_r4_06::r_4_3_1_2;
+            pub use rubi_rules_r4_06::r_4_3_1_3;
+            pub use rubi_rules_r4_07::r_4_3_2_1;
+            pub use rubi_rules_r4_07::r_4_3_2_3;
+            pub use rubi_rules_r4_07::r_4_3_3_1;
+            pub use rubi_rules_r4_07::r_4_3_4_1;
+            pub use rubi_rules_r4_07::r_4_3_4_2;
+            pub use rubi_rules_r4_08::r_4_3_7;
+            pub use rubi_rules_r4_08::r_4_3_9;
+            pub use rubi_rules_r4_08::r_4_3_10;
+            pub use rubi_rules_r4_08::r_4_3_11;
+            pub use rubi_rules_r4_08::r_4_3_12;
+        }
+        pub mod r_4_5_secant {
+            pub use rubi_rules_r4_08::r_4_5_1_1;
+            pub use rubi_rules_r4_08::r_4_5_1_2;
+            pub use rubi_rules_r4_08::r_4_5_1_3;
+            pub use rubi_rules_r4_09::r_4_5_1_4;
+            pub use rubi_rules_r4_09::r_4_5_2_1;
+            pub use rubi_rules_r4_09::r_4_5_2_2;
+            pub use rubi_rules_r4_09::r_4_5_3_1;
+            pub use rubi_rules_r4_10::r_4_5_4_1;
+            pub use rubi_rules_r4_10::r_4_5_4_2;
+            pub use rubi_rules_r4_10::r_4_5_7;
+            pub use rubi_rules_r4_10::r_4_5_9;
+            pub use rubi_rules_r4_10::r_4_5_10;
+            pub use rubi_rules_r4_10::r_4_5_11;
+        }
+        pub mod r_4_7_miscellaneous {
+            pub use rubi_rules_r4_10::r_4_7_1;
+            pub use rubi_rules_r4_10::r_4_7_2;
+            pub use rubi_rules_r4_11::r_4_7_3;
+            pub use rubi_rules_r4_11::r_4_7_4;
+            pub use rubi_rules_r4_11::r_4_7_5;
+            pub use rubi_rules_r4_11::r_4_7_6;
+            pub use rubi_rules_r4_11::r_4_7_7;
+            pub use rubi_rules_r4_12::r_4_7_8;
+            pub use rubi_rules_r4_12::r_4_7_9;
+        }
+    }
+    pub mod r_5_inverse_trig_functions {
+        pub mod r_5_1_inverse_sine {
+            pub use rubi_rules_r5_01::r_5_1_1;
+            pub use rubi_rules_r5_01::r_5_1_2;
+            pub use rubi_rules_r5_01::r_5_1_3;
+            pub use rubi_rules_r5_01::r_5_1_4;
+            pub use rubi_rules_r5_01::r_5_1_5;
+            pub use rubi_rules_r5_02::r_5_1_6;
+        }
+        pub mod r_5_3_inverse_tangent {
+            pub use rubi_rules_r5_02::r_5_3_1;
+            pub use rubi_rules_r5_02::r_5_3_2;
+            pub use rubi_rules_r5_02::r_5_3_3;
+            pub use rubi_rules_r5_03::r_5_3_4;
+            pub use rubi_rules_r5_03::r_5_3_5;
+            pub use rubi_rules_r5_04::r_5_3_6;
+            pub use rubi_rules_r5_04::r_5_3_7;
+        }
+        pub mod r_5_5_inverse_secant {
+            pub use rubi_rules_r5_04::r_5_5_1;
+            pub use rubi_rules_r5_04::r_5_5_2;
+        }
+    }
+    pub mod r_6_hyperbolic_functions {
+        pub mod r_6_1_hyperbolic_sine {
+            pub use rubi_rules_r6_01::r_6_1_10;
+            pub use rubi_rules_r6_01::r_6_1_11;
+            pub use rubi_rules_r6_01::r_6_1_12;
+            pub use rubi_rules_r6_01::r_6_1_13;
+        }
+        pub mod r_6_3_hyperbolic_tangent {
+            pub use rubi_rules_r6_01::r_6_3_10;
+            pub use rubi_rules_r6_01::r_6_3_11;
+            pub use rubi_rules_r6_01::r_6_3_12;
+        }
+        pub mod r_6_5_hyperbolic_secant {
+            pub use rubi_rules_r6_01::r_6_5_10;
+            pub use rubi_rules_r6_01::r_6_5_11;
+        }
+        pub mod r_6_7_miscellaneous {
+            pub use rubi_rules_r6_01::r_6_7_6;
+            pub use rubi_rules_r6_01::r_6_7_7;
+            pub use rubi_rules_r6_02::r_6_7_8;
+            pub use rubi_rules_r6_02::r_6_7_9;
+        }
+    }
+    pub mod r_7_inverse_hyperbolic_functions {
+        pub mod r_7_1_inverse_hyperbolic_sine {
+            pub use rubi_rules_r7_01::r_7_1_1;
+            pub use rubi_rules_r7_01::r_7_1_2;
+            pub use rubi_rules_r7_01::r_7_1_3;
+            pub use rubi_rules_r7_01::r_7_1_4;
+            pub use rubi_rules_r7_01::r_7_1_5;
+            pub use rubi_rules_r7_01::r_7_1_6;
+        }
+        pub mod r_7_2_inverse_hyperbolic_cosine {
+            pub use rubi_rules_r7_01::r_7_2_1;
+            pub use rubi_rules_r7_01::r_7_2_2;
+            pub use rubi_rules_r7_01::r_7_2_3;
+            pub use rubi_rules_r7_01::r_7_2_4;
+            pub use rubi_rules_r7_02::r_7_2_5;
+            pub use rubi_rules_r7_02::r_7_2_6;
+        }
+        pub mod r_7_3_inverse_hyperbolic_tangent {
+            pub use rubi_rules_r7_02::r_7_3_1;
+            pub use rubi_rules_r7_02::r_7_3_2;
+            pub use rubi_rules_r7_02::r_7_3_3;
+            pub use rubi_rules_r7_03::r_7_3_4;
+            pub use rubi_rules_r7_03::r_7_3_5;
+            pub use rubi_rules_r7_04::r_7_3_6;
+            pub use rubi_rules_r7_04::r_7_3_7;
+        }
+        pub mod r_7_5_inverse_hyperbolic_secant {
+            pub use rubi_rules_r7_04::r_7_5_1;
+            pub use rubi_rules_r7_04::r_7_5_2;
+        }
+    }
+    pub mod r_8_special_functions {
+        pub use rubi_rules_r8::r_8_1;
+        pub use rubi_rules_r8::r_8_2;
+        pub use rubi_rules_r8::r_8_3;
+        pub use rubi_rules_r8::r_8_4;
+        pub use rubi_rules_r8::r_8_5;
+        pub use rubi_rules_r8::r_8_6;
+        pub use rubi_rules_r8::r_8_7;
+        pub use rubi_rules_r8::r_8_8;
+        pub use rubi_rules_r8::r_8_9;
+        pub use rubi_rules_r8::r_8_10;
+    }
 }
 
 /// Every rule, in Rubi's priority order.

@@ -31,12 +31,15 @@ If the rules do not integrate the integrand it comes back as `Int(f, x)`
 | `crates/rubi-core/src/utils/` | Rubi's utility functions, hand-ported, in the Python port's files: `constraints_wolfram.rs`, `constraints_rubi.rs`, `rubi_utils.rs`, `utility_functions.rs` (plus `base.rs`, the building blocks of the generated code) |
 | `crates/rubi-rules/src/rules/` | **generated** rule modules (DO NOT EDIT), in the Python port's `rules/` tree: `r_1_algebraic_functions/r_1_1_binomial_products/r_1_1_1_linear/r_1_1_1_1.rs`, ... |
 | `crates/rubi-rules/src/` | also generated: `lib.rs` (`all_rules()` in priority order), `base.rs`, `helpers.rs`, `REPORT.md`; `prelude.rs` is hand-written |
-| `crates/rubi-rules-sections/` | **generated** manifests: one crate per section (`rubi-rules-r1` … `r9`) whose root is that section's `mod.rs` in the rules tree, and `rubi-rules-base` (prelude, helpers) |
+| `crates/rubi-rules-sections/` | **generated** crates that compile the rules tree: about 44 chunk crates of ~400 KB (`rubi-rules-r4-03`: consecutive rule files of one section, included with `#[path]`), and `rubi-rules-base` (prelude, helpers) |
 | `crates/rubi-integrate` | the public crate: `rubi_integrate(f, x)` with all the rules, tests, `examples/integrate.rs` |
 
-The generated rules are compiled cheaply (opt-level 0/1, no debuginfo), one
-crate per section so that the sections build in parallel (peak memory about
-7 GB).
+`rustc` holds a whole crate in memory while it checks it (the crate, not the
+file, is Rust's unit of compilation), so the generated rules (~17 MB) are
+compiled as many small crates, cheaply (opt-level 0/1, no debuginfo). They
+build in parallel, and the peak memory is about `-j` times that of one crate:
+`cargo build -j 4` keeps it low on a busy machine. The generator writes the
+crates and their profiles (between the markers of the root `Cargo.toml`).
 
 ## How it works
 
@@ -102,11 +105,11 @@ regenerate.
 
 ## Status
 
-6858 of Rubi's 7434 rules translate (all 200 modules `Rubi.m` loads; the
+7282 of Rubi's 7434 rules translate (all 200 modules `Rubi.m` loads; the
 live count and the missing functions are in `crates/rubi-rules/src/REPORT.md`).
 The trig dispatch works (`DeactivateTrig`/`ActivateTrig`, with the core of
 `UnifyInertTrigFunction`; its 75 special cases and `FixInertTrigFunction` are
-not ported yet). Not yet: `MatchQ`, `ReplaceAll` and `Derivative` patterns. Several of
+not ported yet). Not yet: `Derivative` patterns. Several of
 Rubi's normalizers (`Simp`, `Dist`, `Rt`, `Subst`'s simplifications,
 `ExpandIntegrand`'s special cases) are first versions. They return
 mathematically equal values, but not yet Rubi's chosen forms.

@@ -5,8 +5,9 @@ Rust port of `../rubi-integrate` (Rubi on SymPy/OmniMatch). Expressions are
 `omnimatch` (`../omnimatch/rust`, many-to-one). See `README.md` for the design.
 
 - Crates: `rubi-core` (engine, bridge, utils), `rubi-rules` (generated facade;
-  the sections are the generated crates in `crates/rubi-rules-sections/`, rooted
-  in the rules tree), `rubi-integrate` (public API, tests, `examples/scorecard.rs`),
+  the rules compile in the generated chunk crates of `crates/rubi-rules-sections/`,
+  ~400 KB each, whose `lib.rs` includes rule files of the tree with `#[path]`;
+  the rules tree has no `mod.rs`), `rubi-integrate` (public API, tests, `examples/scorecard.rs`),
   `rubi-codegen` (the generator). If the workspace glob fails because
   `crates/rubi-rules-sections/` is missing, drop it from `members`, build and run
   the generator, and put it back.

@@ -21,94 +21,376 @@ opt-level = 1
 [profile.dev.package."*"]
 opt-level = 2
 
-# the generated rules (~17 MB of Rust, one crate per section, compiled in
-# parallel): optimizing them costs far more memory and time than it buys (they
-# are mostly calls into rubi-core)
+# the generated rules (~17 MB of Rust) compile as ~35 crates of ~500 KB
+# (rustc holds a whole crate in memory), cheaply: optimizing them costs far
+# more memory and time than it buys. Written by rubi-codegen.
+# BEGIN rubi-codegen profiles
 [profile.dev.package.rubi-rules]
 opt-level = 0
-codegen-units = 64
+codegen-units = 16
 debug = 0
 [profile.release.package.rubi-rules]
 opt-level = 1
-codegen-units = 64
+codegen-units = 16
 debug = 0
 [profile.dev.package.rubi-rules-base]
 opt-level = 0
-codegen-units = 64
+codegen-units = 16
 debug = 0
 [profile.release.package.rubi-rules-base]
 opt-level = 1
-codegen-units = 64
+codegen-units = 16
 debug = 0
-[profile.dev.package.rubi-rules-r1]
+[profile.dev.package.rubi-rules-r1-01]
 opt-level = 0
-codegen-units = 64
+codegen-units = 16
 debug = 0
-[profile.release.package.rubi-rules-r1]
+[profile.release.package.rubi-rules-r1-01]
 opt-level = 1
-codegen-units = 64
+codegen-units = 16
 debug = 0
-[profile.dev.package.rubi-rules-r2]
+[profile.dev.package.rubi-rules-r1-02]
 opt-level = 0
-codegen-units = 64
+codegen-units = 16
 debug = 0
-[profile.release.package.rubi-rules-r2]
+[profile.release.package.rubi-rules-r1-02]
 opt-level = 1
-codegen-units = 64
+codegen-units = 16
 debug = 0
-[profile.dev.package.rubi-rules-r3]
+[profile.dev.package.rubi-rules-r1-03]
 opt-level = 0
-codegen-units = 64
+codegen-units = 16
 debug = 0
-[profile.release.package.rubi-rules-r3]
+[profile.release.package.rubi-rules-r1-03]
 opt-level = 1
-codegen-units = 64
+codegen-units = 16
 debug = 0
-[profile.dev.package.rubi-rules-r4]
+[profile.dev.package.rubi-rules-r1-04]
 opt-level = 0
-codegen-units = 64
+codegen-units = 16
 debug = 0
-[profile.release.package.rubi-rules-r4]
+[profile.release.package.rubi-rules-r1-04]
 opt-level = 1
-codegen-units = 64
+codegen-units = 16
 debug = 0
-[profile.dev.package.rubi-rules-r5]
+[profile.dev.package.rubi-rules-r1-05]
 opt-level = 0
-codegen-units = 64
+codegen-units = 16
 debug = 0
-[profile.release.package.rubi-rules-r5]
+[profile.release.package.rubi-rules-r1-05]
 opt-level = 1
-codegen-units = 64
+codegen-units = 16
 debug = 0
-[profile.dev.package.rubi-rules-r6]
+[profile.dev.package.rubi-rules-r1-06]
 opt-level = 0
-codegen-units = 64
+codegen-units = 16
 debug = 0
-[profile.release.package.rubi-rules-r6]
+[profile.release.package.rubi-rules-r1-06]
 opt-level = 1
-codegen-units = 64
+codegen-units = 16
 debug = 0
-[profile.dev.package.rubi-rules-r7]
+[profile.dev.package.rubi-rules-r1-07]
 opt-level = 0
-codegen-units = 64
+codegen-units = 16
 debug = 0
-[profile.release.package.rubi-rules-r7]
+[profile.release.package.rubi-rules-r1-07]
 opt-level = 1
-codegen-units = 64
+codegen-units = 16
 debug = 0
-[profile.dev.package.rubi-rules-r8]
+[profile.dev.package.rubi-rules-r1-08]
 opt-level = 0
-codegen-units = 64
+codegen-units = 16
 debug = 0
-[profile.release.package.rubi-rules-r8]
+[profile.release.package.rubi-rules-r1-08]
 opt-level = 1
-codegen-units = 64
+codegen-units = 16
+debug = 0
+[profile.dev.package.rubi-rules-r1-09]
+opt-level = 0
+codegen-units = 16
+debug = 0
+[profile.release.package.rubi-rules-r1-09]
+opt-level = 1
+codegen-units = 16
+debug = 0
+[profile.dev.package.rubi-rules-r1-10]
+opt-level = 0
+codegen-units = 16
+debug = 0
+[profile.release.package.rubi-rules-r1-10]
+opt-level = 1
+codegen-units = 16
+debug = 0
+[profile.dev.package.rubi-rules-r1-11]
+opt-level = 0
+codegen-units = 16
+debug = 0
+[profile.release.package.rubi-rules-r1-11]
+opt-level = 1
+codegen-units = 16
+debug = 0
+[profile.dev.package.rubi-rules-r1-12]
+opt-level = 0
+codegen-units = 16
+debug = 0
+[profile.release.package.rubi-rules-r1-12]
+opt-level = 1
+codegen-units = 16
+debug = 0
+[profile.dev.package.rubi-rules-r1-13]
+opt-level = 0
+codegen-units = 16
+debug = 0
+[profile.release.package.rubi-rules-r1-13]
+opt-level = 1
+codegen-units = 16
+debug = 0
+[profile.dev.package.rubi-rules-r1-14]
+opt-level = 0
+codegen-units = 16
+debug = 0
+[profile.release.package.rubi-rules-r1-14]
+opt-level = 1
+codegen-units = 16
+debug = 0
+[profile.dev.package.rubi-rules-r1-15]
+opt-level = 0
+codegen-units = 16
+debug = 0
+[profile.release.package.rubi-rules-r1-15]
+opt-level = 1
+codegen-units = 16
+debug = 0
+[profile.dev.package.rubi-rules-r1-16]
+opt-level = 0
+codegen-units = 16
+debug = 0
+[profile.release.package.rubi-rules-r1-16]
+opt-level = 1
+codegen-units = 16
+debug = 0
+[profile.dev.package.rubi-rules-r1-17]
+opt-level = 0
+codegen-units = 16
+debug = 0
+[profile.release.package.rubi-rules-r1-17]
+opt-level = 1
+codegen-units = 16
 debug = 0
 [profile.dev.package.rubi-rules-r9]
 opt-level = 0
-codegen-units = 64
+codegen-units = 16
 debug = 0
 [profile.release.package.rubi-rules-r9]
 opt-level = 1
-codegen-units = 64
+codegen-units = 16
 debug = 0
+[profile.dev.package.rubi-rules-r2]
+opt-level = 0
+codegen-units = 16
+debug = 0
+[profile.release.package.rubi-rules-r2]
+opt-level = 1
+codegen-units = 16
+debug = 0
+[profile.dev.package.rubi-rules-r3-01]
+opt-level = 0
+codegen-units = 16
+debug = 0
+[profile.release.package.rubi-rules-r3-01]
+opt-level = 1
+codegen-units = 16
+debug = 0
+[profile.dev.package.rubi-rules-r3-02]
+opt-level = 0
+codegen-units = 16
+debug = 0
+[profile.release.package.rubi-rules-r3-02]
+opt-level = 1
+codegen-units = 16
+debug = 0
+[profile.dev.package.rubi-rules-r4-01]
+opt-level = 0
+codegen-units = 16
+debug = 0
+[profile.release.package.rubi-rules-r4-01]
+opt-level = 1
+codegen-units = 16
+debug = 0
+[profile.dev.package.rubi-rules-r4-02]
+opt-level = 0
+codegen-units = 16
+debug = 0
+[profile.release.package.rubi-rules-r4-02]
+opt-level = 1
+codegen-units = 16
+debug = 0
+[profile.dev.package.rubi-rules-r4-03]
+opt-level = 0
+codegen-units = 16
+debug = 0
+[profile.release.package.rubi-rules-r4-03]
+opt-level = 1
+codegen-units = 16
+debug = 0
+[profile.dev.package.rubi-rules-r4-04]
+opt-level = 0
+codegen-units = 16
+debug = 0
+[profile.release.package.rubi-rules-r4-04]
+opt-level = 1
+codegen-units = 16
+debug = 0
+[profile.dev.package.rubi-rules-r4-05]
+opt-level = 0
+codegen-units = 16
+debug = 0
+[profile.release.package.rubi-rules-r4-05]
+opt-level = 1
+codegen-units = 16
+debug = 0
+[profile.dev.package.rubi-rules-r4-06]
+opt-level = 0
+codegen-units = 16
+debug = 0
+[profile.release.package.rubi-rules-r4-06]
+opt-level = 1
+codegen-units = 16
+debug = 0
+[profile.dev.package.rubi-rules-r4-07]
+opt-level = 0
+codegen-units = 16
+debug = 0
+[profile.release.package.rubi-rules-r4-07]
+opt-level = 1
+codegen-units = 16
+debug = 0
+[profile.dev.package.rubi-rules-r4-08]
+opt-level = 0
+codegen-units = 16
+debug = 0
+[profile.release.package.rubi-rules-r4-08]
+opt-level = 1
+codegen-units = 16
+debug = 0
+[profile.dev.package.rubi-rules-r4-09]
+opt-level = 0
+codegen-units = 16
+debug = 0
+[profile.release.package.rubi-rules-r4-09]
+opt-level = 1
+codegen-units = 16
+debug = 0
+[profile.dev.package.rubi-rules-r4-10]
+opt-level = 0
+codegen-units = 16
+debug = 0
+[profile.release.package.rubi-rules-r4-10]
+opt-level = 1
+codegen-units = 16
+debug = 0
+[profile.dev.package.rubi-rules-r4-11]
+opt-level = 0
+codegen-units = 16
+debug = 0
+[profile.release.package.rubi-rules-r4-11]
+opt-level = 1
+codegen-units = 16
+debug = 0
+[profile.dev.package.rubi-rules-r4-12]
+opt-level = 0
+codegen-units = 16
+debug = 0
+[profile.release.package.rubi-rules-r4-12]
+opt-level = 1
+codegen-units = 16
+debug = 0
+[profile.dev.package.rubi-rules-r5-01]
+opt-level = 0
+codegen-units = 16
+debug = 0
+[profile.release.package.rubi-rules-r5-01]
+opt-level = 1
+codegen-units = 16
+debug = 0
+[profile.dev.package.rubi-rules-r5-02]
+opt-level = 0
+codegen-units = 16
+debug = 0
+[profile.release.package.rubi-rules-r5-02]
+opt-level = 1
+codegen-units = 16
+debug = 0
+[profile.dev.package.rubi-rules-r5-03]
+opt-level = 0
+codegen-units = 16
+debug = 0
+[profile.release.package.rubi-rules-r5-03]
+opt-level = 1
+codegen-units = 16
+debug = 0
+[profile.dev.package.rubi-rules-r5-04]
+opt-level = 0
+codegen-units = 16
+debug = 0
+[profile.release.package.rubi-rules-r5-04]
+opt-level = 1
+codegen-units = 16
+debug = 0
+[profile.dev.package.rubi-rules-r6-01]
+opt-level = 0
+codegen-units = 16
+debug = 0
+[profile.release.package.rubi-rules-r6-01]
+opt-level = 1
+codegen-units = 16
+debug = 0
+[profile.dev.package.rubi-rules-r6-02]
+opt-level = 0
+codegen-units = 16
+debug = 0
+[profile.release.package.rubi-rules-r6-02]
+opt-level = 1
+codegen-units = 16
+debug = 0
+[profile.dev.package.rubi-rules-r7-01]
+opt-level = 0
+codegen-units = 16
+debug = 0
+[profile.release.package.rubi-rules-r7-01]
+opt-level = 1
+codegen-units = 16
+debug = 0
+[profile.dev.package.rubi-rules-r7-02]
+opt-level = 0
+codegen-units = 16
+debug = 0
+[profile.release.package.rubi-rules-r7-02]
+opt-level = 1
+codegen-units = 16
+debug = 0
+[profile.dev.package.rubi-rules-r7-03]
+opt-level = 0
+codegen-units = 16
+debug = 0
+[profile.release.package.rubi-rules-r7-03]
+opt-level = 1
+codegen-units = 16
+debug = 0
+[profile.dev.package.rubi-rules-r7-04]
+opt-level = 0
+codegen-units = 16
+debug = 0
+[profile.release.package.rubi-rules-r7-04]
+opt-level = 1
+codegen-units = 16
+debug = 0
+[profile.dev.package.rubi-rules-r8]
+opt-level = 0
+codegen-units = 16
+debug = 0
+[profile.release.package.rubi-rules-r8]
+opt-level = 1
+codegen-units = 16
+debug = 0
+# END rubi-codegen profiles
