@@ -445,6 +445,13 @@ fn main() {
                 continue;
             }
             let (lhs, rhs) = (&e.args()[0], &e.args()[1]);
+            let fixed;
+            let rhs = if ERRATA.iter().any(|(m, n)| name.starts_with(m) && *n == number) {
+                fixed = int_in_subst(rhs);
+                &fixed
+            } else {
+                rhs
+            };
             match translate_rule(lhs, rhs, number, &ctx) {
                 Ok(rule) => {
                     translated += 1;
@@ -527,4 +534,24 @@ fn main() {
     }
     fs::write(args.out.join("REPORT.md"), rep).expect("write report");
     eprintln!("{total_t} rules translated, {total_s} skipped; see {}", args.out.join("REPORT.md").display());
+}
+
+/// Rules whose Rubi source lacks the `Int` in `Subst[Int[F[d*(a + b*x)], x],
+/// x, Log[c*x^n]]` (it substitutes the integrand itself, a wrong result):
+/// (module, rule number).
+const ERRATA: &[(&str, usize)] = &[("8.1 Error functions", 52), ("8.3 Exponential integral functions", 21)];
+
+/// `rhs` with `Subst[Int[e, x], x, v]` for each `Subst[e, x, v]`.
+fn int_in_subst(rhs: &FF) -> FF {
+    match rhs {
+        FF::Node(head, args) => {
+            let args: Vec<FF> = args.iter().map(int_in_subst).collect();
+            if rhs.is("Subst") && args.len() == 3 && !args[0].is("Int") {
+                let int = FF::Node(Box::new(FF::Atom("Int".into())), vec![args[0].clone(), args[1].clone()]);
+                return FF::Node(head.clone(), vec![int, args[1].clone(), args[2].clone()]);
+            }
+            FF::Node(head.clone(), args)
+        }
+        other => other.clone(),
+    }
 }
