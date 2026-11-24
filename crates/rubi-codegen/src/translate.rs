@@ -557,7 +557,12 @@ impl Emitter<'_> {
                         let mut inner = scope.clone();
                         inner.locals.insert(k.to_string());
                         let body = self.emit(&args[0], &inner)?;
-                        Ok(format!("sum_over(&{lo}, &{hi}, |{}: Basic| -> R<Basic> {{ Ok({body}) }})?", var(k)))
+                        // Sum binds k dynamically (as Block): a value computed
+                        // earlier with the symbol k (a Module local) gets the index too
+                        Ok(format!(
+                            "sum_over(&{lo}, &{hi}, |{v}: Basic| -> R<Basic> {{ let index = {v}.clone(); replace_all(&{body}, vec![(sym({k:?}), index)]) }})?",
+                            v = var(k)
+                        ))
                     }
                     "ReplaceAll" if n == 2 => {
                         let rules: Vec<&FF> = if args[1].is("List") { args[1].args().iter().collect() } else { vec![&args[1]] };
