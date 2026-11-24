@@ -121,13 +121,13 @@ regenerate.
 
 7426 of Rubi's 7434 rules translate (all 200 modules `Rubi.m` loads; the
 live count and the missing functions are in `crates/rubi-rules/src/REPORT.md`).
-The latest scorecard (`docs/scorecards/2026-11-24-utilities.md`) integrates
-37.3% of a 1-in-20 sample of the test suite correctly.
+The latest scorecard (`docs/scorecards/2026-11-24-normalize.md`) integrates
+39.0% of a 1-in-20 sample of the test suite correctly.
 The trig dispatch works (`DeactivateTrig`/`ActivateTrig`, with the core of
 `UnifyInertTrigFunction`; its 75 special cases and `FixInertTrigFunction` are
 not ported yet). Several of Rubi's normalizers (`Simp`, `Dist`, `Rt`,
 `Subst`'s simplifications, `ExpandIntegrand`'s special cases,
-`NormalizeIntegrand`, `ExpandCleanup`) are first versions or the identity. They return
+`MergeMonomials`, `ExpandCleanup`) are first versions or the identity. They return
 mathematically equal values, but not yet Rubi's chosen forms.
 
 ## License
