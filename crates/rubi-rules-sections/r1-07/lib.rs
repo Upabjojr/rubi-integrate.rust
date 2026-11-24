@@ -3,7 +3,7 @@
 #![allow(unused, nonstandard_style, clippy::all)]
 pub(crate) use rubi_rules_base::prelude;
 
-#[path = "../../rubi-rules/src/rules/r_1_algebraic_functions/r_1_2_trinomial_products/r_1_2_1_quadratic/r_1_2_1_1.rs"]
-pub mod r_1_2_1_1;
-#[path = "../../rubi-rules/src/rules/r_1_algebraic_functions/r_1_2_trinomial_products/r_1_2_1_quadratic/r_1_2_1_2.rs"]
-pub mod r_1_2_1_2;
+#[path = "../../rubi-rules/src/rules/r_1_algebraic_functions/r_1_2_trinomial_products/r_1_2_1_quadratic/r_1_2_1_3.rs"]
+pub mod r_1_2_1_3;
+#[path = "../../rubi-rules/src/rules/r_1_algebraic_functions/r_1_2_trinomial_products/r_1_2_1_quadratic/r_1_2_1_4.rs"]
+pub mod r_1_2_1_4;

@@ -119,3 +119,15 @@ fn content_removed() {
     same(&remove_content(&[p("6*a*(2 + 4*x)"), x.clone()]).unwrap(), "2*x + 1");
     same(&remove_content(&[p("b**2*x + b**3"), x]).unwrap(), "b + x");
 }
+
+#[test]
+fn normal_forms() {
+    let x = p("x");
+    // the lead-term sign cannot go into the odd power of a sum
+    // (sympy-extras-core takes it out again): unchanged
+    same(&normalize_integrand(&[p("-(a - b*x)**3*x"), x.clone()]).unwrap(), "-x*(a - b*x)**3");
+    // a monomial factor out of a sum of monomials
+    same(&normalize_integrand(&[p("1/(x**2 + x**3)"), x.clone()]).unwrap(), "1/(x**2*(x + 1))");
+    // SimplifyIntegrand keeps a simpler form
+    same(&simplify_integrand(&[p("(x**2 - 1)/(x - 1)"), x]).unwrap(), "x + 1");
+}

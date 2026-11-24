@@ -7,23 +7,22 @@ use crate::prelude::*;
 pub const MODULE: &str = "8.10 Bessel functions";
 
 // Rule 1
-fn c1_1(b: &Binds) -> R<bool> { let v_a = b.get("a")?; let v_b = b.get("b")?; Ok(truth(&u::free_q(&[list(vec![v_a.clone(), v_b.clone()]), x()])?)) }
+fn c1(b: &Binds) -> R<bool> { let v_a = b.get("a")?; let v_b = b.get("b")?; Ok(truth(&u::free_q(&[list(vec![v_a.clone(), v_b.clone()]), x()])?)) }
 fn p1() -> Expr { pat::int_x(pat::call("BesselJ", vec![pat::int(1), pat::plus(vec![pat::opt("a", pat::int(0)), pat::times(vec![pat::opt("b", pat::int(1)), pat::x()])])])) }
 fn r1(b: &Binds) -> R<Basic> { let v_a = b.get("a")?; let v_b = b.get("b")?; Ok(times(&[times(&[int(-1), build("BesselJ", vec![int(0), plus(&[v_a.clone(), times(&[v_b.clone(), x()])?])?])?])?, power(&v_b.clone(), &int(-1))?])?) }
 
 // Rule 2
-fn c2_1(b: &Binds) -> R<bool> { let v_a = b.get("a")?; let v_b = b.get("b")?; Ok(truth(&u::free_q(&[list(vec![v_a.clone(), v_b.clone()]), x()])?)) }
-fn c2_2(b: &Binds) -> R<bool> { let v_n = b.get("n")?; Ok(truth(&u::i_gt_q(&[times(&[plus(&[v_n.clone(), int(-1)])?, power(&int(2), &int(-1))?])?, int(0)])?)) }
+fn c2(b: &Binds) -> R<bool> { let v_n = b.get("n")?; Ok(truth(&u::i_gt_q(&[times(&[plus(&[v_n.clone(), int(-1)])?, power(&int(2), &int(-1))?])?, int(0)])?)) }
 fn p2() -> Expr { pat::int_x(pat::call("BesselJ", vec![pat::dot("n"), pat::plus(vec![pat::opt("a", pat::int(0)), pat::times(vec![pat::opt("b", pat::int(1)), pat::x()])])])) }
 fn r2(b: &Binds) -> R<Basic> { let v_a = b.get("a")?; let v_b = b.get("b")?; let v_n = b.get("n")?; Ok(plus(&[times(&[int(-2), build("BesselJ", vec![plus(&[v_n.clone(), int(-1)])?, plus(&[v_a.clone(), times(&[v_b.clone(), x()])?])?])?, power(&v_b.clone(), &int(-1))?])?, u::int(&[build("BesselJ", vec![plus(&[v_n.clone(), int(-2)])?, plus(&[v_a.clone(), times(&[v_b.clone(), x()])?])?])?, x()])?])?) }
 
 // Rule 3
-fn c3_1(b: &Binds) -> R<bool> { let v_a = b.get("a")?; let v_b = b.get("b")?; let v_n = b.get("n")?; Ok(truth(&u::free_q(&[list(vec![v_a.clone(), v_b.clone(), v_n.clone()]), x()])?)) }
+fn c3(b: &Binds) -> R<bool> { let v_a = b.get("a")?; let v_b = b.get("b")?; let v_n = b.get("n")?; Ok(truth(&u::free_q(&[list(vec![v_a.clone(), v_b.clone(), v_n.clone()]), x()])?)) }
 fn p3() -> Expr { pat::int_x(pat::call("BesselJ", vec![pat::dot("n"), pat::plus(vec![pat::opt("a", pat::int(0)), pat::times(vec![pat::opt("b", pat::int(1)), pat::x()])])])) }
 fn r3(b: &Binds) -> R<Basic> { let v_a = b.get("a")?; let v_b = b.get("b")?; let v_n = b.get("n")?; Ok(times(&[power(&plus(&[v_a.clone(), times(&[v_b.clone(), x()])?])?, &plus(&[v_n.clone(), int(1)])?)?, u::hypergeometric_pfq(&[list(vec![times(&[plus(&[v_n.clone(), int(1)])?, power(&int(2), &int(-1))?])?]), list(vec![times(&[plus(&[v_n.clone(), int(3)])?, power(&int(2), &int(-1))?])?, plus(&[v_n.clone(), int(1)])?]), times(&[int(-1), power(&int(4), &int(-1))?, power(&plus(&[v_a.clone(), times(&[v_b.clone(), x()])?])?, &int(2))?])?])?, power(&times(&[power(&int(2), &v_n.clone())?, v_b.clone(), build("Gamma", vec![plus(&[v_n.clone(), int(2)])?])?])?, &int(-1))?])?) }
 
 pub static RULES: &[Rule] = &[
-    Rule { module: MODULE, number: 1, pattern: p1, constraints: &[RuleConstraint { vars: &["a", "b"], check: c1_1 }], replacement: r1 },
-    Rule { module: MODULE, number: 2, pattern: p2, constraints: &[RuleConstraint { vars: &["a", "b"], check: c2_1 }, RuleConstraint { vars: &["n"], check: c2_2 }], replacement: r2 },
-    Rule { module: MODULE, number: 3, pattern: p3, constraints: &[RuleConstraint { vars: &["a", "b", "n"], check: c3_1 }], replacement: r3 }
+    Rule { module: MODULE, number: 1, pattern: p1, constraints: &[RuleConstraint { vars: &["a", "b"], check: c1 }], replacement: r1 },
+    Rule { module: MODULE, number: 2, pattern: p2, constraints: &[RuleConstraint { vars: &["a", "b"], check: c1 }, RuleConstraint { vars: &["n"], check: c2 }], replacement: r2 },
+    Rule { module: MODULE, number: 3, pattern: p3, constraints: &[RuleConstraint { vars: &["a", "b", "n"], check: c3 }], replacement: r3 }
 ];

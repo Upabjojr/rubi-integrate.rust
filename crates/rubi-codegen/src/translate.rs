@@ -25,6 +25,45 @@ use crate::fullform::FF;
 /// `rubi-core/src/utils` (by their Rust name).
 pub struct Context {
     pub utils: HashSet<String>,
+    /// The constraint functions of the current module, by their code: rules
+    /// with the same condition share one function, so their constraints are
+    /// the same omnimatch constraint (and share automaton states).
+    pub shared: std::cell::RefCell<std::collections::HashMap<String, String>>,
+}
+
+impl Context {
+    /// The name of the constraint function with `body` (`(b: &Binds) ->
+    /// R<bool> { ... }`), and its definition when it is new in the module.
+    fn constraint_fn(&self, body: String, added: &mut Vec<String>) -> (String, Option<String>) {
+        let mut shared = self.shared.borrow_mut();
+        if let Some(name) = shared.get(&body) {
+            return (name.clone(), None);
+        }
+        let name = format!("c{}", shared.len() + 1);
+        let item = format!("fn {name}{body}\n");
+        shared.insert(body.clone(), name.clone());
+        added.push(body);
+        (name, Some(item))
+    }
+}
+
+/// Forgets the constraint functions a rule added unless the rule is
+/// translated (a skipped rule's items are not written).
+struct Added<'a> {
+    ctx: &'a Context,
+    keys: Vec<String>,
+    keep: bool,
+}
+
+impl Drop for Added<'_> {
+    fn drop(&mut self) {
+        if !self.keep {
+            let mut shared = self.ctx.shared.borrow_mut();
+            for k in &self.keys {
+                shared.remove(k);
+            }
+        }
+    }
 }
 
 /// A rule translated to Rust.
@@ -603,9 +642,8 @@ pub fn translate_rule(lhs: &FF, rhs: &FF, number: usize, ctx: &Context) -> Resul
 
     let mut items = String::new();
     let mut constraints = Vec::new();
-    let mut k = 0;
+    let mut added = Added { ctx, keys: Vec::new(), keep: false };
     for (v, h) in &info.head_tests {
-        k += 1;
         let check = match h.as_str() {
             "Symbol" => "symbol_q",
             "Integer" => "integer_q",
@@ -613,24 +651,20 @@ pub fn translate_rule(lhs: &FF, rhs: &FF, number: usize, ctx: &Context) -> Resul
             "RealNumber" => "rational_q",
             other => return Err(Skip::Form(format!("head test {other}"))),
         };
-        items.push_str(&format!(
-            "fn c{number}_{k}(b: &Binds) -> R<bool> {{ let {} = b.get({v:?})?; Ok(truth(&u::{check}(&[{}.clone()])?)) }}\n",
-            var(v),
-            var(v)
-        ));
-        constraints.push(format!("RuleConstraint {{ vars: &[{v:?}], check: c{number}_{k} }}"));
+        let body = format!("(b: &Binds) -> R<bool> {{ let {} = b.get({v:?})?; Ok(truth(&u::{check}(&[{}.clone()])?)) }}", var(v), var(v));
+        let (name, item) = ctx.constraint_fn(body, &mut added.keys);
+        items.push_str(&item.unwrap_or_default());
+        constraints.push(format!("RuleConstraint {{ vars: &[{v:?}], check: {name} }}"));
     }
     if let Some(c) = condition {
         for conj in conjuncts(c) {
-            k += 1;
             let vars = mentioned(&conj, &all_vars);
             let code = emitter.truth(&conj, &scope)?;
-            items.push_str(&format!(
-                "fn c{number}_{k}(b: &Binds) -> R<bool> {{ {} Ok({code}) }}\n",
-                bind_lines(&vars, &info.head_vars)
-            ));
+            let body = format!("(b: &Binds) -> R<bool> {{ {} Ok({code}) }}", bind_lines(&vars, &info.head_vars));
+            let (name, item) = ctx.constraint_fn(body, &mut added.keys);
+            items.push_str(&item.unwrap_or_default());
             let names = vars.iter().map(|v| format!("{v:?}")).collect::<Vec<_>>().join(", ");
-            constraints.push(format!("RuleConstraint {{ vars: &[{names}], check: c{number}_{k} }}"));
+            constraints.push(format!("RuleConstraint {{ vars: &[{names}], check: {name} }}"));
         }
     }
 
@@ -645,6 +679,7 @@ pub fn translate_rule(lhs: &FF, rhs: &FF, number: usize, ctx: &Context) -> Resul
         "Rule {{ module: MODULE, number: {number}, pattern: p{number}, constraints: &[{}], replacement: r{number} }}",
         constraints.join(", ")
     );
+    added.keep = true;
     Ok(RustRule { items, entry })
 }
 

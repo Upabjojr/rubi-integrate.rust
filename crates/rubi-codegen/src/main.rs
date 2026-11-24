@@ -365,7 +365,7 @@ fn main() {
     let json_path = args.rubi.join("rubi_fullformlist_results.json");
     let order = load_order(&args.rubi.join("Rubi").join("Rubi.m"));
     eprintln!("{} modules in the Rubi.m load order", order.len());
-    let mut ctx = Context { utils: scan_utils(&args.utils) };
+    let mut ctx = Context { utils: scan_utils(&args.utils), shared: Default::default() };
     eprintln!("{} utility functions in {}", ctx.utils.len(), args.utils.display());
 
     let text = fs::read_to_string(&json_path).unwrap_or_else(|e| panic!("{}: {e}", json_path.display()));
@@ -430,6 +430,7 @@ fn main() {
             }
         }
         let file = path.join("/");
+        ctx.shared.borrow_mut().clear();
         let selected = args.filter.as_ref().is_none_or(|f| name.starts_with(f.as_str()));
         let mut code = String::new();
         let mut entries_code = Vec::new();

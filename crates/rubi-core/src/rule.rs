@@ -49,6 +49,11 @@ pub struct Rule {
     pub replacement: fn(&Binds) -> R<Basic>,
 }
 
+thread_local! {
+    /// The constraint objects built so far (each thread builds its matcher).
+    static SHARED: std::cell::RefCell<HashMap<(usize, String), Arc<dyn Constraint>>> = std::cell::RefCell::new(HashMap::new());
+}
+
 impl Rule {
     /// The omnimatch pattern with the constraints attached.
     pub fn omnimatch_pattern(&self) -> Pattern {
@@ -56,6 +61,13 @@ impl Rule {
             .constraints
             .iter()
             .map(|c| {
+                // one constraint object per check function and variables: equal
+                // conditions of different rules are then the same omnimatch
+                // constraint (its identity is the closure's address)
+                let key = (c.check as usize, c.vars.join(","));
+                if let Some(shared) = SHARED.with(|m| m.borrow().get(&key).cloned()) {
+                    return shared;
+                }
                 let vars = c.vars;
                 let check = c.check;
                 let constraint = CustomConstraint::new(vars.iter().copied(), move |args: &[&Replacement]| {
@@ -87,7 +99,9 @@ impl Rule {
                     ok
                 })
                 .with_label(format!("{}:[{}]", self.module, self.number));
-                Arc::new(constraint) as Arc<dyn Constraint>
+                let constraint = Arc::new(constraint) as Arc<dyn Constraint>;
+                SHARED.with(|m| m.borrow_mut().insert(key, constraint.clone()));
+                constraint
             })
             .collect();
         Pattern::with_constraints((self.pattern)(), constraints)

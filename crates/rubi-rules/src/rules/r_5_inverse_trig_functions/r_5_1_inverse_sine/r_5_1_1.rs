@@ -7,44 +7,38 @@ use crate::prelude::*;
 pub const MODULE: &str = "5.1.1 (a+b arcsin(c x))^n";
 
 // Rule 1
-fn c1_1(b: &Binds) -> R<bool> { let v_a = b.get("a")?; let v_b = b.get("b")?; let v_c = b.get("c")?; Ok(truth(&u::free_q(&[list(vec![v_a.clone(), v_b.clone(), v_c.clone()]), x()])?)) }
-fn c1_2(b: &Binds) -> R<bool> { let v_n = b.get("n")?; Ok(truth(&u::gt_q(&[v_n.clone(), int(0)])?)) }
+fn c1(b: &Binds) -> R<bool> { let v_a = b.get("a")?; let v_b = b.get("b")?; let v_c = b.get("c")?; Ok(truth(&u::free_q(&[list(vec![v_a.clone(), v_b.clone(), v_c.clone()]), x()])?)) }
+fn c2(b: &Binds) -> R<bool> { let v_n = b.get("n")?; Ok(truth(&u::gt_q(&[v_n.clone(), int(0)])?)) }
 fn p1() -> Expr { pat::int_x(pat::power(pat::plus(vec![pat::opt("a", pat::int(0)), pat::times(vec![pat::opt("b", pat::int(1)), pat::call("ArcSin", vec![pat::times(vec![pat::opt("c", pat::int(1)), pat::x()])])])]), pat::opt("n", pat::int(1)))) }
 fn r1(b: &Binds) -> R<Basic> { let v_a = b.get("a")?; let v_b = b.get("b")?; let v_c = b.get("c")?; let v_n = b.get("n")?; Ok(plus(&[times(&[x(), power(&plus(&[v_a.clone(), times(&[v_b.clone(), build("ArcSin", vec![times(&[v_c.clone(), x()])?])?])?])?, &v_n.clone())?])?, times(&[int(-1), times(&[v_b.clone(), v_c.clone(), v_n.clone(), u::int(&[times(&[x(), power(&plus(&[v_a.clone(), times(&[v_b.clone(), build("ArcSin", vec![times(&[v_c.clone(), x()])?])?])?])?, &plus(&[v_n.clone(), int(-1)])?)?, power(&power(&plus(&[int(1), times(&[int(-1), times(&[power(&v_c.clone(), &int(2))?, power(&x(), &int(2))?])?])?])?, &half())?, &int(-1))?])?, x()])?])?])?])?) }
 
 // Rule 2
-fn c2_1(b: &Binds) -> R<bool> { let v_a = b.get("a")?; let v_b = b.get("b")?; let v_c = b.get("c")?; Ok(truth(&u::free_q(&[list(vec![v_a.clone(), v_b.clone(), v_c.clone()]), x()])?)) }
-fn c2_2(b: &Binds) -> R<bool> { let v_n = b.get("n")?; Ok(truth(&u::gt_q(&[v_n.clone(), int(0)])?)) }
 fn p2() -> Expr { pat::int_x(pat::power(pat::plus(vec![pat::opt("a", pat::int(0)), pat::times(vec![pat::opt("b", pat::int(1)), pat::call("ArcCos", vec![pat::times(vec![pat::opt("c", pat::int(1)), pat::x()])])])]), pat::opt("n", pat::int(1)))) }
 fn r2(b: &Binds) -> R<Basic> { let v_a = b.get("a")?; let v_b = b.get("b")?; let v_c = b.get("c")?; let v_n = b.get("n")?; Ok(plus(&[times(&[x(), power(&plus(&[v_a.clone(), times(&[v_b.clone(), build("ArcCos", vec![times(&[v_c.clone(), x()])?])?])?])?, &v_n.clone())?])?, times(&[v_b.clone(), v_c.clone(), v_n.clone(), u::int(&[times(&[x(), power(&plus(&[v_a.clone(), times(&[v_b.clone(), build("ArcCos", vec![times(&[v_c.clone(), x()])?])?])?])?, &plus(&[v_n.clone(), int(-1)])?)?, power(&power(&plus(&[int(1), times(&[int(-1), times(&[power(&v_c.clone(), &int(2))?, power(&x(), &int(2))?])?])?])?, &half())?, &int(-1))?])?, x()])?])?])?) }
 
 // Rule 3
-fn c3_1(b: &Binds) -> R<bool> { let v_a = b.get("a")?; let v_b = b.get("b")?; let v_c = b.get("c")?; Ok(truth(&u::free_q(&[list(vec![v_a.clone(), v_b.clone(), v_c.clone()]), x()])?)) }
-fn c3_2(b: &Binds) -> R<bool> { let v_n = b.get("n")?; Ok(truth(&u::lt_q(&[v_n.clone(), int(-1)])?)) }
+fn c3(b: &Binds) -> R<bool> { let v_n = b.get("n")?; Ok(truth(&u::lt_q(&[v_n.clone(), int(-1)])?)) }
 fn p3() -> Expr { pat::int_x(pat::power(pat::plus(vec![pat::opt("a", pat::int(0)), pat::times(vec![pat::opt("b", pat::int(1)), pat::call("ArcSin", vec![pat::times(vec![pat::opt("c", pat::int(1)), pat::x()])])])]), pat::dot("n"))) }
 fn r3(b: &Binds) -> R<Basic> { let v_a = b.get("a")?; let v_b = b.get("b")?; let v_c = b.get("c")?; let v_n = b.get("n")?; Ok(plus(&[times(&[power(&plus(&[int(1), times(&[int(-1), times(&[power(&v_c.clone(), &int(2))?, power(&x(), &int(2))?])?])?])?, &half())?, power(&plus(&[v_a.clone(), times(&[v_b.clone(), build("ArcSin", vec![times(&[v_c.clone(), x()])?])?])?])?, &plus(&[v_n.clone(), int(1)])?)?, power(&times(&[v_b.clone(), v_c.clone(), plus(&[v_n.clone(), int(1)])?])?, &int(-1))?])?, times(&[v_c.clone(), power(&times(&[v_b.clone(), plus(&[v_n.clone(), int(1)])?])?, &int(-1))?, u::int(&[times(&[x(), power(&plus(&[v_a.clone(), times(&[v_b.clone(), build("ArcSin", vec![times(&[v_c.clone(), x()])?])?])?])?, &plus(&[v_n.clone(), int(1)])?)?, power(&power(&plus(&[int(1), times(&[int(-1), times(&[power(&v_c.clone(), &int(2))?, power(&x(), &int(2))?])?])?])?, &half())?, &int(-1))?])?, x()])?])?])?) }
 
 // Rule 4
-fn c4_1(b: &Binds) -> R<bool> { let v_a = b.get("a")?; let v_b = b.get("b")?; let v_c = b.get("c")?; Ok(truth(&u::free_q(&[list(vec![v_a.clone(), v_b.clone(), v_c.clone()]), x()])?)) }
-fn c4_2(b: &Binds) -> R<bool> { let v_n = b.get("n")?; Ok(truth(&u::lt_q(&[v_n.clone(), int(-1)])?)) }
 fn p4() -> Expr { pat::int_x(pat::power(pat::plus(vec![pat::opt("a", pat::int(0)), pat::times(vec![pat::opt("b", pat::int(1)), pat::call("ArcCos", vec![pat::times(vec![pat::opt("c", pat::int(1)), pat::x()])])])]), pat::dot("n"))) }
 fn r4(b: &Binds) -> R<Basic> { let v_a = b.get("a")?; let v_b = b.get("b")?; let v_c = b.get("c")?; let v_n = b.get("n")?; Ok(plus(&[times(&[times(&[int(-1), power(&plus(&[int(1), times(&[int(-1), times(&[power(&v_c.clone(), &int(2))?, power(&x(), &int(2))?])?])?])?, &half())?])?, power(&plus(&[v_a.clone(), times(&[v_b.clone(), build("ArcCos", vec![times(&[v_c.clone(), x()])?])?])?])?, &plus(&[v_n.clone(), int(1)])?)?, power(&times(&[v_b.clone(), v_c.clone(), plus(&[v_n.clone(), int(1)])?])?, &int(-1))?])?, times(&[int(-1), times(&[v_c.clone(), power(&times(&[v_b.clone(), plus(&[v_n.clone(), int(1)])?])?, &int(-1))?, u::int(&[times(&[x(), power(&plus(&[v_a.clone(), times(&[v_b.clone(), build("ArcCos", vec![times(&[v_c.clone(), x()])?])?])?])?, &plus(&[v_n.clone(), int(1)])?)?, power(&power(&plus(&[int(1), times(&[int(-1), times(&[power(&v_c.clone(), &int(2))?, power(&x(), &int(2))?])?])?])?, &half())?, &int(-1))?])?, x()])?])?])?])?) }
 
 // Rule 5
-fn c5_1(b: &Binds) -> R<bool> { let v_a = b.get("a")?; let v_b = b.get("b")?; let v_c = b.get("c")?; let v_n = b.get("n")?; Ok(truth(&u::free_q(&[list(vec![v_a.clone(), v_b.clone(), v_c.clone(), v_n.clone()]), x()])?)) }
+fn c4(b: &Binds) -> R<bool> { let v_a = b.get("a")?; let v_b = b.get("b")?; let v_c = b.get("c")?; let v_n = b.get("n")?; Ok(truth(&u::free_q(&[list(vec![v_a.clone(), v_b.clone(), v_c.clone(), v_n.clone()]), x()])?)) }
 fn p5() -> Expr { pat::int_x(pat::power(pat::plus(vec![pat::opt("a", pat::int(0)), pat::times(vec![pat::opt("b", pat::int(1)), pat::call("ArcSin", vec![pat::times(vec![pat::opt("c", pat::int(1)), pat::x()])])])]), pat::dot("n"))) }
 fn r5(b: &Binds) -> R<Basic> { let v_a = b.get("a")?; let v_b = b.get("b")?; let v_c = b.get("c")?; let v_n = b.get("n")?; Ok(times(&[int(1), power(&times(&[v_b.clone(), v_c.clone()])?, &int(-1))?, u::subst(&[u::int(&[times(&[power(&x(), &v_n.clone())?, build("Cos", vec![plus(&[times(&[times(&[int(-1), v_a.clone()])?, power(&v_b.clone(), &int(-1))?])?, times(&[x(), power(&v_b.clone(), &int(-1))?])?])?])?])?, x()])?, x(), plus(&[v_a.clone(), times(&[v_b.clone(), build("ArcSin", vec![times(&[v_c.clone(), x()])?])?])?])?])?])?) }
 
 // Rule 6
-fn c6_1(b: &Binds) -> R<bool> { let v_a = b.get("a")?; let v_b = b.get("b")?; let v_c = b.get("c")?; let v_n = b.get("n")?; Ok(truth(&u::free_q(&[list(vec![v_a.clone(), v_b.clone(), v_c.clone(), v_n.clone()]), x()])?)) }
 fn p6() -> Expr { pat::int_x(pat::power(pat::plus(vec![pat::opt("a", pat::int(0)), pat::times(vec![pat::opt("b", pat::int(1)), pat::call("ArcCos", vec![pat::times(vec![pat::opt("c", pat::int(1)), pat::x()])])])]), pat::dot("n"))) }
 fn r6(b: &Binds) -> R<Basic> { let v_a = b.get("a")?; let v_b = b.get("b")?; let v_c = b.get("c")?; let v_n = b.get("n")?; Ok(times(&[int(-1), power(&times(&[v_b.clone(), v_c.clone()])?, &int(-1))?, u::subst(&[u::int(&[times(&[power(&x(), &v_n.clone())?, build("Sin", vec![plus(&[times(&[times(&[int(-1), v_a.clone()])?, power(&v_b.clone(), &int(-1))?])?, times(&[x(), power(&v_b.clone(), &int(-1))?])?])?])?])?, x()])?, x(), plus(&[v_a.clone(), times(&[v_b.clone(), build("ArcCos", vec![times(&[v_c.clone(), x()])?])?])?])?])?])?) }
 
 pub static RULES: &[Rule] = &[
-    Rule { module: MODULE, number: 1, pattern: p1, constraints: &[RuleConstraint { vars: &["a", "b", "c"], check: c1_1 }, RuleConstraint { vars: &["n"], check: c1_2 }], replacement: r1 },
-    Rule { module: MODULE, number: 2, pattern: p2, constraints: &[RuleConstraint { vars: &["a", "b", "c"], check: c2_1 }, RuleConstraint { vars: &["n"], check: c2_2 }], replacement: r2 },
-    Rule { module: MODULE, number: 3, pattern: p3, constraints: &[RuleConstraint { vars: &["a", "b", "c"], check: c3_1 }, RuleConstraint { vars: &["n"], check: c3_2 }], replacement: r3 },
-    Rule { module: MODULE, number: 4, pattern: p4, constraints: &[RuleConstraint { vars: &["a", "b", "c"], check: c4_1 }, RuleConstraint { vars: &["n"], check: c4_2 }], replacement: r4 },
-    Rule { module: MODULE, number: 5, pattern: p5, constraints: &[RuleConstraint { vars: &["a", "b", "c", "n"], check: c5_1 }], replacement: r5 },
-    Rule { module: MODULE, number: 6, pattern: p6, constraints: &[RuleConstraint { vars: &["a", "b", "c", "n"], check: c6_1 }], replacement: r6 }
+    Rule { module: MODULE, number: 1, pattern: p1, constraints: &[RuleConstraint { vars: &["a", "b", "c"], check: c1 }, RuleConstraint { vars: &["n"], check: c2 }], replacement: r1 },
+    Rule { module: MODULE, number: 2, pattern: p2, constraints: &[RuleConstraint { vars: &["a", "b", "c"], check: c1 }, RuleConstraint { vars: &["n"], check: c2 }], replacement: r2 },
+    Rule { module: MODULE, number: 3, pattern: p3, constraints: &[RuleConstraint { vars: &["a", "b", "c"], check: c1 }, RuleConstraint { vars: &["n"], check: c3 }], replacement: r3 },
+    Rule { module: MODULE, number: 4, pattern: p4, constraints: &[RuleConstraint { vars: &["a", "b", "c"], check: c1 }, RuleConstraint { vars: &["n"], check: c3 }], replacement: r4 },
+    Rule { module: MODULE, number: 5, pattern: p5, constraints: &[RuleConstraint { vars: &["a", "b", "c", "n"], check: c4 }], replacement: r5 },
+    Rule { module: MODULE, number: 6, pattern: p6, constraints: &[RuleConstraint { vars: &["a", "b", "c", "n"], check: c4 }], replacement: r6 }
 ];

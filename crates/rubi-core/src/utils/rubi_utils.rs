@@ -285,12 +285,216 @@ pub fn trinomial_degree(a: &[Basic]) -> R<Basic> {
     }
 }
 
-/// `SimplifyIntegrand[u, x]`: `Simplify[u]` when that is simpler (Rubi also
-/// normalizes the signs of the leading terms; not yet).
+/// `SimplifyIntegrand[u, x]`: `u` simplified and normalized
+/// (`NormalizeIntegrandAux`, `NormalizeLeadTermSigns`) when that is simpler
+/// or a different form.
 pub fn simplify_integrand(a: &[Basic]) -> R<Basic> {
-    let u = &a[0];
-    let v = simplify_small(u)?;
-    Ok(if leaf_count_of(&v) <= leaf_count_of(u) { v } else { u.clone() })
+    let (u, x) = (&a[0], &a[1]);
+    let v = normalize_lead_term_signs(&normalize_integrand_aux(&simplify_small(u)?, x)?)?;
+    if (leaf_count_of(&v) as f64) < 0.8 * leaf_count_of(u) as f64 {
+        return Ok(v);
+    }
+    Ok(if v != normalize_lead_term_signs(u)? { v } else { u.clone() })
+}
+
+/// `SignOfFactor[u]`: `(n, v)` with `u = n*v`, `n = ±1` and the lead terms
+/// of the sum factors of `v` (raised to integer powers) positive.
+fn sign_of_factor(u: &Basic) -> R<(i32, Basic)> {
+    let neg = |e: &Basic| mul(&[int(-1), e.clone()]);
+    let lead_negative = |s: &Basic| -> R<bool> {
+        Ok(s.is_add() && rational(&numeric_factor_of(&s.args()[0])?).is_some_and(|r| *r < Rat::from(0)))
+    };
+    if rational(u).is_some_and(|r| *r < Rat::from(0)) || lead_negative(u)? {
+        return Ok((-1, neg(u)?));
+    }
+    if u.is_pow() && rational(&u.args()[1]).is_some_and(|r| r.is_int()) && lead_negative(&u.args()[0])? {
+        let n = &u.args()[1];
+        let odd = rational(n).is_some_and(|r| (sympy_extras_core::numbers::numer(r) % Int::from(2)) != Int::from(0));
+        return Ok((if odd { -1 } else { 1 }, pow(&neg(&u.args()[0])?, n)?));
+    }
+    if u.is_mul() {
+        let (mut sign, mut vs) = (1, Vec::new());
+        for f in u.args() {
+            let (s, v) = sign_of_factor(f)?;
+            sign *= s;
+            vs.push(v);
+        }
+        return Ok((sign, mul(&vs)?));
+    }
+    Ok((1, u.clone()))
+}
+
+/// `AbsorbMinusSign[u]`: `-u`, the sign absorbed by a sum factor (or a sum
+/// raised to an odd power) when there is one.
+fn absorb_minus_sign(u: &Basic) -> R<Basic> {
+    let fs = if u.is_mul() { u.args().to_vec() } else { vec![u.clone()] };
+    for (i, f) in fs.iter().enumerate() {
+        let odd_sum = f.is_pow()
+            && f.args()[0].is_add()
+            && rational(&f.args()[1]).is_some_and(|r| r.is_int() && (sympy_extras_core::numbers::numer(r) % Int::from(2)) != Int::from(0));
+        if f.is_add() || odd_sum {
+            let mut gs = fs.clone();
+            gs[i] = if f.is_add() {
+                mul(&[int(-1), f.clone()])?
+            } else {
+                pow(&mul(&[int(-1), f.args()[0].clone()])?, &f.args()[1])?
+            };
+            return Ok(mul(&gs)?);
+        }
+    }
+    Ok(mul(&[int(-1), u.clone()])?)
+}
+
+/// `NormalizeLeadTermSigns[u]`.
+pub fn normalize_lead_term_signs(u: &Basic) -> R<Basic> {
+    let (s, v) = sign_of_factor(u)?;
+    if s == 1 { Ok(v) } else { absorb_minus_sign(&v) }
+}
+
+/// `MonomialExponent[u, x]` of a monomial `a*x^n`.
+fn monomial_exponent(u: &Basic, x: &Basic) -> R<Basic> {
+    if is_free(u, x) {
+        return Ok(Basic::zero());
+    }
+    let w = nonfree_factors(&[u.clone(), x.clone()])?;
+    if w == *x {
+        return Ok(Basic::one());
+    }
+    if w.is_pow() && w.args()[0] == *x {
+        return Ok(w.args()[1].clone());
+    }
+    Err(RubiError::Type(format!("MonomialExponent of {u:?}")))
+}
+
+/// `MinimumMonomialExponent[u, x]` of a sum of monomials.
+fn minimum_monomial_exponent(u: &Basic, x: &Basic) -> R<Basic> {
+    let mut n = monomial_exponent(&u.args()[0], x)?;
+    for t in &u.args()[1..] {
+        let m = monomial_exponent(t, x)?;
+        if is_pos(&sub(&n, &m)?)? {
+            n = m;
+        }
+    }
+    Ok(n)
+}
+
+fn is_monomial_sum(u: &Basic, x: &Basic) -> R<bool> {
+    if !u.is_add() {
+        return Ok(false);
+    }
+    for t in u.args() {
+        if !truth(&monomial_q(&[t.clone(), x.clone()])?) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// `UnifySum[u, x]`: the terms of `u` with the same factors of `x` collected.
+fn unify_sum(u: &Basic, x: &Basic) -> R<Basic> {
+    if !u.is_add() {
+        return Ok(u.clone());
+    }
+    let mut lst: Vec<Basic> = Vec::new();
+    for term in u.args().iter().rev() {
+        // UnifyTerm[term, lst]
+        let mut merged = false;
+        for l in lst.iter_mut() {
+            let tmp = simplify_small(&div(l, term)?)?;
+            if is_free(&tmp, x) {
+                *l = mul(&[add(&[Basic::one(), tmp])?, term.clone()])?;
+                merged = true;
+                break;
+            }
+        }
+        if !merged {
+            lst.insert(0, term.clone());
+        }
+    }
+    Ok(add(&lst)?)
+}
+
+/// `NormalizeIntegrandFactorBase[u, x]`.
+fn normalize_integrand_factor_base(u: &Basic, x: &Basic) -> R<Basic> {
+    // x^m*(sum): the monomial distributed over the sum
+    if u.is_mul() && u.args().len() == 2 {
+        for (f, g) in [(&u.args()[0], &u.args()[1]), (&u.args()[1], &u.args()[0])] {
+            let monomial = f == x || (f.is_pow() && f.args()[0] == *x && is_free(&f.args()[1], x));
+            if monomial && g.is_add() {
+                let ts: Vec<Basic> = g.args().iter().map(|t| mul(&[f.clone(), t.clone()])).collect::<Result<_, _>>()?;
+                return normalize_integrand_factor_base(&add(&ts)?, x);
+            }
+        }
+    }
+    let ux = [u.clone(), x.clone()];
+    if truth(&binomial_q(&ux)?) {
+        return if truth(&binomial_match_q(&ux)?) { Ok(u.clone()) } else { expand_to_sum(&ux) };
+    }
+    if truth(&trinomial_q(&ux)?) {
+        return if truth(&trinomial_match_q(&ux)?) { Ok(u.clone()) } else { expand_to_sum(&ux) };
+    }
+    if u.is_mul() {
+        let fs: Vec<Basic> = u.args().iter().map(|f| normalize_integrand_factor(f, x)).collect::<R<_>>()?;
+        return Ok(mul(&fs)?);
+    }
+    if poly_degree(u, x)?.is_some_and(|d| d <= 4) {
+        return expand_to_sum(&ux);
+    }
+    if u.is_add() {
+        let v = together_simplify(&[u.clone()])?;
+        let monomial_times_sum = v.is_mul() && {
+            let w = nonfree_factors(&[v.clone(), x.clone()])?;
+            w.is_mul() && w.args().iter().any(|f| f.is_add())
+        };
+        if v.is_add() || monomial_times_sum || leaf_count_of(&v) > leaf_count_of(u) + 2 {
+            return unify_sum(u, x);
+        }
+        return normalize_integrand_factor_base(&v, x);
+    }
+    if u.args().is_empty() {
+        return Ok(u.clone());
+    }
+    let args: Vec<Basic> = u.args().iter().map(|f| normalize_integrand_factor(f, x)).collect::<R<_>>()?;
+    Ok(sympy_extras_core::core::function::rebuild_evaluated(u, args)?)
+}
+
+/// `NormalizeIntegrandFactor[u, x]`.
+fn normalize_integrand_factor(u: &Basic, x: &Basic) -> R<Basic> {
+    if u.is_pow() && is_free(&u.args()[1], x) {
+        let bas = normalize_integrand_factor_base(&u.args()[0], x)?;
+        let deg = &u.args()[1];
+        if rational(deg).is_some_and(|r| r.is_int()) && is_monomial_sum(&bas, x)? {
+            let min = minimum_monomial_exponent(&bas, x)?;
+            let xm = pow(x, &min)?;
+            let ts: Vec<Basic> = bas.args().iter().map(|t| simplify_small(&div(t, &xm)?)).collect::<R<_>>()?;
+            return Ok(mul(&[pow(x, &mul(&[min, deg.clone()])?)?, pow(&add(&ts)?, deg)?])?);
+        }
+        return Ok(pow(&bas, deg)?);
+    }
+    if u.is_pow() && is_free(&u.args()[0], x) {
+        return Ok(pow(&u.args()[0], &normalize_integrand_factor_base(&u.args()[1], x)?)?);
+    }
+    let bas = normalize_integrand_factor_base(u, x)?;
+    if is_monomial_sum(&bas, x)? {
+        let min = minimum_monomial_exponent(&bas, x)?;
+        let xm = pow(x, &min)?;
+        let ts: Vec<Basic> = bas.args().iter().map(|t| div(t, &xm)).collect::<Result<_, _>>()?;
+        return Ok(mul(&[xm, add(&ts)?])?);
+    }
+    Ok(bas)
+}
+
+/// `NormalizeIntegrandAux[u, x]` (`MergeMonomials` not ported: the identity).
+fn normalize_integrand_aux(u: &Basic, x: &Basic) -> R<Basic> {
+    if u.is_add() {
+        let ts: Vec<Basic> = u.args().iter().map(|t| normalize_integrand_aux(t, x)).collect::<R<_>>()?;
+        return Ok(add(&ts)?);
+    }
+    if u.is_mul() {
+        let fs: Vec<Basic> = u.args().iter().map(|f| normalize_integrand_factor(f, x)).collect::<R<_>>()?;
+        return Ok(mul(&fs)?);
+    }
+    normalize_integrand_factor(u, x)
 }
 
 /// `PolynomialDivide[u, v, x]`: `quotient + remainder/v`.
@@ -1151,10 +1355,11 @@ pub fn split_product(a: &[Basic]) -> R<Basic> {
     Ok(fls())
 }
 
-/// `NormalizeIntegrand[u, x]`: not ported yet (Rubi only normalizes the
-/// form, so `u` itself is an equal integrand).
+/// `NormalizeIntegrand[u, x]`: `u` in Rubi's normal form.
 pub fn normalize_integrand(a: &[Basic]) -> R<Basic> {
-    Ok(a[0].clone())
+    let (u, x) = (&a[0], &a[1]);
+    let v = normalize_lead_term_signs(&normalize_integrand_aux(u, x)?)?;
+    Ok(if v == normalize_lead_term_signs(u)? { u.clone() } else { v })
 }
 
 /// `FunctionExpand[u]`: not ported yet (the rules only use it to rewrite
