@@ -162,10 +162,6 @@ dependencies = [
  "rubi-rules-r1-11",
  "rubi-rules-r1-12",
  "rubi-rules-r1-13",
- "rubi-rules-r1-14",
- "rubi-rules-r1-15",
- "rubi-rules-r1-16",
- "rubi-rules-r1-17",
  "rubi-rules-r2",
  "rubi-rules-r3-01",
  "rubi-rules-r3-02",
@@ -179,18 +175,14 @@ dependencies = [
  "rubi-rules-r4-08",
  "rubi-rules-r4-09",
  "rubi-rules-r4-10",
- "rubi-rules-r4-11",
- "rubi-rules-r4-12",
  "rubi-rules-r5-01",
  "rubi-rules-r5-02",
  "rubi-rules-r5-03",
- "rubi-rules-r5-04",
  "rubi-rules-r6-01",
  "rubi-rules-r6-02",
  "rubi-rules-r7-01",
  "rubi-rules-r7-02",
  "rubi-rules-r7-03",
- "rubi-rules-r7-04",
  "rubi-rules-r8",
  "rubi-rules-r9",
 ]
@@ -335,46 +327,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rubi-rules-r1-14"
-version = "0.0.1"
-dependencies = [
- "omnimatch",
- "rubi-core",
- "rubi-rules-base",
- "sympy-extras-core",
-]
-
-[[package]]
-name = "rubi-rules-r1-15"
-version = "0.0.1"
-dependencies = [
- "omnimatch",
- "rubi-core",
- "rubi-rules-base",
- "sympy-extras-core",
-]
-
-[[package]]
-name = "rubi-rules-r1-16"
-version = "0.0.1"
-dependencies = [
- "omnimatch",
- "rubi-core",
- "rubi-rules-base",
- "sympy-extras-core",
-]
-
-[[package]]
-name = "rubi-rules-r1-17"
-version = "0.0.1"
-dependencies = [
- "omnimatch",
- "rubi-core",
- "rubi-rules-base",
- "sympy-extras-core",
-]
-
-[[package]]
 name = "rubi-rules-r2"
 version = "0.0.1"
 dependencies = [
@@ -505,26 +457,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rubi-rules-r4-11"
-version = "0.0.1"
-dependencies = [
- "omnimatch",
- "rubi-core",
- "rubi-rules-base",
- "sympy-extras-core",
-]
-
-[[package]]
-name = "rubi-rules-r4-12"
-version = "0.0.1"
-dependencies = [
- "omnimatch",
- "rubi-core",
- "rubi-rules-base",
- "sympy-extras-core",
-]
-
-[[package]]
 name = "rubi-rules-r5-01"
 version = "0.0.1"
 dependencies = [
@@ -546,16 +478,6 @@ dependencies = [
 
 [[package]]
 name = "rubi-rules-r5-03"
-version = "0.0.1"
-dependencies = [
- "omnimatch",
- "rubi-core",
- "rubi-rules-base",
- "sympy-extras-core",
-]
-
-[[package]]
-name = "rubi-rules-r5-04"
 version = "0.0.1"
 dependencies = [
  "omnimatch",
@@ -606,16 +528,6 @@ dependencies = [
 
 [[package]]
 name = "rubi-rules-r7-03"
-version = "0.0.1"
-dependencies = [
- "omnimatch",
- "rubi-core",
- "rubi-rules-base",
- "sympy-extras-core",
-]
-
-[[package]]
-name = "rubi-rules-r7-04"
 version = "0.0.1"
 dependencies = [
  "omnimatch",
