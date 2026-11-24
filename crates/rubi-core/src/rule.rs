@@ -59,19 +59,32 @@ impl Rule {
                 let vars = c.vars;
                 let check = c.check;
                 let constraint = CustomConstraint::new(vars.iter().copied(), move |args: &[&Replacement]| {
-                    let mut binds = Binds::default();
-                    for (name, value) in vars.iter().zip(args) {
+                    let mut values = Vec::with_capacity(args.len());
+                    for value in args {
                         match from_replacement(value) {
-                            Ok(v) => {
-                                binds.0.insert(name.to_string(), v);
-                            }
+                            Ok(v) => values.push(v),
                             Err(_) => return false,
                         }
                     }
+                    // the matcher meets the same bindings in many partial
+                    // matches: a check (a pure function of them) runs once
+                    let key = (check as usize, values);
+                    if let Some(known) = constraint_cache::get(&key) {
+                        return known;
+                    }
+                    let mut binds = Binds::default();
+                    for (name, v) in vars.iter().zip(&key.1) {
+                        binds.0.insert(name.to_string(), v.clone());
+                    }
                     // an error (an unported utility, a math error) or a panic refuses the rule
-                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check(&binds)))
+                    let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check(&binds)))
                         .map(|r| r.unwrap_or(false))
-                        .unwrap_or(false)
+                        .unwrap_or(false);
+                    // a check cut short by the time limit is not its value
+                    if sympy_extras_core::timeout::check().is_ok() {
+                        constraint_cache::put(key, ok);
+                    }
+                    ok
                 })
                 .with_label(format!("{}:[{}]", self.module, self.number));
                 Arc::new(constraint) as Arc<dyn Constraint>
@@ -82,6 +95,42 @@ impl Rule {
 
     pub fn label(&self) -> String {
         format!("{}:[{}]", self.module, self.number)
+    }
+}
+
+/// The results of the rule constraints for the bindings met so far (per
+/// thread, cleared at the start of each integration).
+pub mod constraint_cache {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+
+    use sympy_extras_core::core::basic::Basic;
+
+    type Key = (usize, Vec<Basic>);
+
+    thread_local! {
+        static CACHE: RefCell<HashMap<Key, bool>> = RefCell::new(HashMap::new());
+    }
+
+    /// The entries kept at most (the cache restarts past them).
+    const MAX: usize = 200_000;
+
+    pub(crate) fn get(key: &Key) -> Option<bool> {
+        CACHE.with(|c| c.borrow().get(key).copied())
+    }
+
+    pub(crate) fn put(key: Key, value: bool) {
+        CACHE.with(|c| {
+            let mut c = c.borrow_mut();
+            if c.len() >= MAX {
+                c.clear();
+            }
+            c.insert(key, value);
+        })
+    }
+
+    pub fn clear() {
+        CACHE.with(|c| c.borrow_mut().clear())
     }
 }
 

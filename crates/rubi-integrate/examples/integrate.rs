@@ -18,8 +18,8 @@ fn main() {
     for text in std::env::args().skip(1) {
         let f = parse(&text, true).expect("parse");
         let t = Instant::now();
-        // RUBI_TIME=<seconds> limits each run; RUBI_BACKTRACK=1 tries later
-        // rules when a result is not clean
+        // RUBI_TIME=<seconds> limits each run; RUBI_FIRST_RULE=1 keeps the
+        // first applicable rule; RUBI_PROFILE=1 reports the matcher's share
         let time_limit = std::env::var("RUBI_TIME").ok().and_then(|s| s.parse().ok());
         let backtrack = std::env::var("RUBI_FIRST_RULE").is_err();
         let options = Options { trace, time_limit, backtrack, ..Options::new(rules) };
@@ -31,6 +31,10 @@ fn main() {
                 }
             }
             Err(e) => println!("Int({text}): error {e}"),
+        }
+        if rubi_core::integrate::profile::enabled() {
+            let (m, calls, n, c) = rubi_core::integrate::profile::totals();
+            println!("  profile: {calls} reduce calls, {n} matches, {m:.2?} matching, {c:.2?} converting, of {:.2?}", t.elapsed());
         }
     }
 }

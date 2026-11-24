@@ -162,6 +162,7 @@ impl Options {
 /// `options`, `Int(f, x)` (unevaluated) when they do not integrate it; also
 /// returns the trace when asked for.
 pub fn rubi_integrate_with(f: &Basic, x: &Basic, options: Options) -> R<(Basic, Vec<Step>)> {
+    crate::rule::constraint_cache::clear();
     let xc = x_symbol();
     // rename the variable to the rules' `x` (an `x` already in `f` goes to a dummy)
     let (f, back): (Basic, Option<(Basic, Basic)>) = if *x == xc {
@@ -288,25 +289,42 @@ fn reduce(f: &Basic, x: &Basic) -> R<Basic> {
         Err(_) => return Ok(unevaluated),
     };
     let rules: &'static RuleSet = with_state(|s| s.rules);
-    let mut matches: Vec<(usize, Binds)> = Vec::new();
+    let started = profile::enabled().then(std::time::Instant::now);
+    // the substitutions become `Basic` bindings only when their rule is
+    // tried: usually the first match (in priority order) is the result
+    let mut matches: Vec<(usize, omnimatch::Substitution)> = Vec::new();
     let _ = rules.matcher.for_each_match(&subject, &mut |&index, subst| {
+        matches.push((index, subst));
+        ControlFlow::Continue(())
+    });
+    rules.matcher.clear();
+    matches.sort_by_key(|(index, _)| *index);
+    if let Some(t) = started {
+        profile::add_match(t.elapsed(), matches.len());
+    }
+
+    let mut fallback: Option<(Basic, String)> = None;
+    for (index, subst) in matches {
+        let converted = profile::enabled().then(std::time::Instant::now);
         let mut binds = Binds::default();
+        let mut ok = true;
         for (name, value) in subst.iter() {
             match from_replacement(value) {
                 Ok(v) => {
                     binds.0.insert(name.clone(), v);
                 }
-                Err(_) => return ControlFlow::Continue(()),
+                Err(_) => {
+                    ok = false;
+                    break;
+                }
             }
         }
-        matches.push((index, binds));
-        ControlFlow::Continue(())
-    });
-    rules.matcher.clear();
-    matches.sort_by_key(|(index, _)| *index);
-
-    let mut fallback: Option<(Basic, String)> = None;
-    for (index, binds) in matches {
+        if let Some(t) = converted {
+            profile::add_convert(t.elapsed());
+        }
+        if !ok {
+            continue;
+        }
         let rule = rules.rules[index];
         let applied = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (rule.replacement)(&binds)))
             .unwrap_or_else(|_| Err(RubiError::Type(format!("panic in {}", rule.label()))));
@@ -336,5 +354,44 @@ fn reduce(f: &Basic, x: &Basic) -> R<Basic> {
             Ok(r)
         }
         None => Ok(unevaluated),
+    }
+}
+
+/// Opt-in counters of the time spent finding the matching rules (set
+/// `RUBI_PROFILE` in the environment): matching does not recurse into
+/// `Int`, so its total is exclusive of the rule bodies.
+pub mod profile {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::Duration;
+
+    static MATCH_NS: AtomicU64 = AtomicU64::new(0);
+    static CALLS: AtomicU64 = AtomicU64::new(0);
+    static MATCHES: AtomicU64 = AtomicU64::new(0);
+    static CONVERT_NS: AtomicU64 = AtomicU64::new(0);
+
+    pub fn enabled() -> bool {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ON.get_or_init(|| std::env::var("RUBI_PROFILE").is_ok())
+    }
+
+    pub(crate) fn add_match(t: Duration, n: usize) {
+        MATCH_NS.fetch_add(t.as_nanos() as u64, Ordering::Relaxed);
+        CALLS.fetch_add(1, Ordering::Relaxed);
+        MATCHES.fetch_add(n as u64, Ordering::Relaxed);
+    }
+
+    pub(crate) fn add_convert(t: Duration) {
+        CONVERT_NS.fetch_add(t.as_nanos() as u64, Ordering::Relaxed);
+    }
+
+    /// `(time in the matcher, reduce calls, matches found, time converting
+    /// the tried matches to Basic)` so far.
+    pub fn totals() -> (Duration, u64, u64, Duration) {
+        (
+            Duration::from_nanos(MATCH_NS.load(Ordering::Relaxed)),
+            CALLS.load(Ordering::Relaxed),
+            MATCHES.load(Ordering::Relaxed),
+            Duration::from_nanos(CONVERT_NS.load(Ordering::Relaxed)),
+        )
     }
 }
