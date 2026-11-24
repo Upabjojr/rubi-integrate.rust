@@ -4,7 +4,8 @@
 //! ```text
 //! cargo run -p rubi-integrate --release --example scorecard -- \
 //!     [--cases target/test-suite/cases.jsonl] [--filter t_1_algebraic_functions/t_1_1]
-//!     [--limit 5] [--threads 8] [--max N] [--stride K] [--out target/test-suite]
+//!     [--limit 5] [--threads 8] [--max N] [--stride K] [--out target/test-suite] [--first-rule]
+//!     [--resume] [--mem-gb 8]
 //! ```
 //!
 //! Every case is classified: `parse` (sympy-extras-core cannot read it),
@@ -12,9 +13,15 @@
 //! it), `wrong` (the derivative of the result differs from the integrand at a
 //! random point), `unverified` (no reliable numeric value), or `correct`;
 //! a correct result is also `optimal` when its leaf count is at most Rubi's.
-//! `--stride K` takes every K-th case (a sample of the whole suite).
+//! `--stride K` takes every K-th case (a sample of the whole suite);
+//! `--first-rule` keeps the result of the first applicable rule, as Rubi
+//! does (the default backtracks when a result is not clean; see
+//! `Options::backtrack`).
 //! All the mathematics is sympy-extras-core's. Writes `SCORECARD.md` and
-//! `failures.tsv` in `--out`. The limit is of CPU time: a case that runs out
+//! `failures.tsv` in `--out`, and each outcome as it comes to
+//! `outcomes.jsonl` there: `--resume` continues an interrupted run. Past
+//! `--mem-gb` (default 8) of memory the run exits with status 3 (see the
+//! watchdog in `main`); rerun it with `--resume`. The limit is of CPU time: a case that runs out
 //! of (wall-clock) time while starved by the machine's load runs again.
 
 use std::collections::BTreeMap;
@@ -145,7 +152,8 @@ fn run(case: &Case, limit: f64) -> Outcome {
     let Some((f, x, expected)) = parsed else {
         return Outcome { class: Class::Parse, optimal: false, result: String::new() };
     };
-    let options = Options { time_limit: Some(limit), ..Options::new(default_rules()) };
+    let backtrack = !std::env::args().any(|a| a == "--first-rule");
+    let options = Options { time_limit: Some(limit), backtrack, ..Options::new(default_rules()) };
     let r = match rubi_integrate_with(&f, &x, options) {
         Ok((r, _)) => r,
         Err(RubiError::Budget) => return Outcome { class: Class::Budget, optimal: false, result: String::new() },
@@ -202,38 +210,144 @@ fn main() {
     eprintln!("{} cases, {threads} threads, {limit} s each", cases.len());
 
     let retried = AtomicUsize::new(0);
+    fs::create_dir_all(&out).expect("output directory");
+    let journal_path = format!("{out}/outcomes.jsonl");
+    let suspects_path = format!("{out}/suspects");
+    // `--resume` keeps the outcomes of an earlier, interrupted run
+    let mut known: Vec<Option<Outcome>> = (0..cases.len()).map(|_| None).collect();
+    let resume = std::env::args().any(|a| a == "--resume");
+    if resume {
+        for v in fs::read_to_string(&journal_path).unwrap_or_default().lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()) {
+            let i = v["i"].as_u64().unwrap_or(u64::MAX) as usize;
+            let class = CLASSES.iter().find(|k| format!("{k:?}") == v["class"].as_str().unwrap_or(""));
+            if let (Some(slot), Some(class)) = (known.get_mut(i), class) {
+                let (optimal, result) = (v["optimal"].as_bool().unwrap_or(false), v["result"].as_str().unwrap_or("").to_string());
+                *slot = Some(Outcome { class: *class, optimal, result });
+            }
+        }
+    } else {
+        let _ = fs::remove_file(&journal_path);
+        let _ = fs::remove_file(&suspects_path);
+    }
+    let journal = Mutex::new(fs::OpenOptions::new().create(true).append(true).open(&journal_path).expect("journal"));
+    let record = |i: usize, o: &Outcome| {
+        let line = serde_json::json!({"i": i, "class": format!("{:?}", o.class), "optimal": o.optimal, "result": o.result});
+        use std::io::Write as _;
+        let mut f = journal.lock().expect("journal");
+        let _ = writeln!(f, "{line}");
+        let _ = f.flush();
+    };
+    // The memory watchdog: when the process grows past `--mem-gb`, the cases
+    // in flight are written to `suspects` and the run exits with status 3;
+    // `--resume` then runs each suspect alone, so the one that blows up alone
+    // is recorded as a `budget` case with result "memory".
+    let mem_cap: f64 = arg("--mem-gb").and_then(|s| s.parse().ok()).unwrap_or(8.0);
+    let in_flight: Mutex<Vec<Option<(usize, Instant)>>> = Mutex::new(vec![None; threads.max(1)]);
+    // a case that ignores its time limit (some sympy-extras-core loop without
+    // a deadline check) is stopped the same way, as a `budget` case "stuck"
+    let stuck_after = std::time::Duration::from_secs_f64(40.0 * limit);
+    let suspects: Vec<usize> = if resume {
+        fs::read_to_string(&suspects_path).unwrap_or_default().split_whitespace().filter_map(|s| s.parse::<usize>().ok()).filter(|&i| i < cases.len() && known[i].is_none()).collect()
+    } else {
+        Vec::new()
+    };
+    let suspects: &[usize] = &suspects;
+    let serial = std::sync::atomic::AtomicBool::new(!suspects.is_empty());
+    let finished = std::sync::atomic::AtomicBool::new(false);
+    let pending: Vec<usize> = suspects.iter().copied().chain((0..cases.len()).filter(|i| known[*i].is_none() && !suspects.contains(i))).collect();
+    eprintln!("{} cases to run ({} known, {} suspects run alone first)", pending.len(), cases.len() - pending.len(), suspects.len());
+    let outcomes: Mutex<Vec<Option<Outcome>>> = Mutex::new(known);
     let next = AtomicUsize::new(0);
     let done = AtomicUsize::new(0);
-    let outcomes: Mutex<Vec<Option<Outcome>>> = Mutex::new((0..cases.len()).map(|_| None).collect());
     let start = Instant::now();
     std::thread::scope(|scope| {
-        for _ in 0..threads {
-            scope.spawn(|| {
-                let _ = default_rules(); // the matcher of this thread
-                loop {
-                    let i = next.fetch_add(1, Ordering::SeqCst);
-                    if i >= cases.len() {
-                        break;
+        scope.spawn(|| {
+            while !finished.load(Ordering::SeqCst) {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                let rss = fs::read_to_string("/proc/self/statm").ok().and_then(|s| s.split_whitespace().nth(1)?.parse::<f64>().ok()).unwrap_or(0.0) * 4096.0 / 1e9;
+                let stuck: Vec<usize> =
+                    in_flight.lock().expect("in flight").iter().flatten().filter(|(_, t)| t.elapsed() > stuck_after).map(|(i, _)| *i).collect();
+                if !stuck.is_empty() {
+                    for &i in &stuck {
+                        eprintln!("stuck: case {i} ({}) ran past {stuck_after:?}", cases[i].integrand);
+                        record(i, &Outcome { class: Class::Budget, optimal: false, result: "stuck".into() });
                     }
-                    let verbose = std::env::var("RUBI_VERBOSE").is_ok();
-                    let t = Instant::now();
-                    if verbose {
-                        eprintln!("start {i} {}", cases[i].integrand);
-                    }
-                    let o = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_cpu(&cases[i], limit, &retried)))
-                        .unwrap_or(Outcome { class: Class::Error, optimal: false, result: "panic".into() });
-                    if verbose {
-                        eprintln!("done {i} {:?} {:.2?}", o.class, t.elapsed());
-                    }
-                    outcomes.lock().expect("outcomes")[i] = Some(o);
-                    let n = done.fetch_add(1, Ordering::SeqCst) + 1;
-                    if n % 500 == 0 {
-                        eprintln!("  {n}/{} ({:.0?})", cases.len(), start.elapsed());
-                    }
+                    let rest: Vec<String> = suspects.iter().filter(|i| !stuck.contains(i)).map(|i| i.to_string()).collect();
+                    let _ = fs::write(&suspects_path, rest.join(" "));
+                    std::process::exit(3);
                 }
-            });
+                if rss <= mem_cap {
+                    continue;
+                }
+                let flight: Vec<usize> = in_flight.lock().expect("in flight").iter().flatten().map(|(i, _)| *i).collect();
+                if flight.is_empty() {
+                    eprintln!("memory: {rss:.1} GB with no case in flight; raise --mem-gb");
+                    std::process::exit(4);
+                }
+                if serial.load(Ordering::SeqCst) {
+                    // a suspect alone: it is the culprit
+                    for &i in &flight {
+                        eprintln!("memory: case {i} ({}) reached {rss:.1} GB alone", cases[i].integrand);
+                        record(i, &Outcome { class: Class::Budget, optimal: false, result: "memory".into() });
+                    }
+                    let rest: Vec<String> = suspects.iter().filter(|i| !flight.contains(i)).map(|i| i.to_string()).collect();
+                    let _ = fs::write(&suspects_path, rest.join(" "));
+                } else {
+                    eprintln!("memory: {rss:.1} GB with cases {flight:?} in flight; rerun with --resume");
+                    let all: Vec<String> = suspects.iter().chain(&flight).map(|i| i.to_string()).collect();
+                    let _ = fs::write(&suspects_path, all.join(" "));
+                }
+                std::process::exit(3);
+            }
+        });
+        let workers: Vec<_> = (0..threads)
+            .map(|slot| {
+                let (in_flight, outcomes, next, done, pending, serial, record, retried) = (&in_flight, &outcomes, &next, &done, &pending, &serial, &record, &retried);
+                let cases = &cases;
+                scope.spawn(move || {
+                    let _ = default_rules(); // the matcher of this thread
+                    loop {
+                        // the suspects run one at a time, on the first thread
+                        if serial.load(Ordering::SeqCst) && slot != 0 {
+                            std::thread::sleep(std::time::Duration::from_millis(100));
+                            continue;
+                        }
+                        let k = next.fetch_add(1, Ordering::SeqCst);
+                        if k >= pending.len() {
+                            break;
+                        }
+                        let i = pending[k];
+                        in_flight.lock().expect("in flight")[slot] = Some((i, Instant::now()));
+                        let verbose = std::env::var("RUBI_VERBOSE").is_ok();
+                        let t = Instant::now();
+                        if verbose {
+                            eprintln!("start {i} {}", cases[i].integrand);
+                        }
+                        let o = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_cpu(&cases[i], limit, retried)))
+                            .unwrap_or(Outcome { class: Class::Error, optimal: false, result: "panic".into() });
+                        if verbose {
+                            eprintln!("done {i} {:?} {:.2?}", o.class, t.elapsed());
+                        }
+                        record(i, &o);
+                        in_flight.lock().expect("in flight")[slot] = None;
+                        outcomes.lock().expect("outcomes")[i] = Some(o);
+                        if k + 1 >= suspects.len() {
+                            serial.store(false, Ordering::SeqCst);
+                        }
+                        let n = done.fetch_add(1, Ordering::SeqCst) + 1;
+                        if n % 500 == 0 {
+                            eprintln!("  {n}/{} ({:.0?})", pending.len(), start.elapsed());
+                        }
+                    }
+                })
+            })
+            .collect();
+        for w in workers {
+            let _ = w.join();
         }
+        finished.store(true, Ordering::SeqCst);
     });
+    let _ = fs::remove_file(&suspects_path);
     let outcomes: Vec<Outcome> = outcomes.into_inner().expect("outcomes").into_iter().map(|o| o.expect("run")).collect();
 
     // the summary, by section (the first two levels of the module path)
@@ -275,7 +389,6 @@ fn main() {
             let _ = writeln!(tsv, "{}\t{}\t{:?}\t{}\t{}\t{}", c.module, c.index, o.class, c.integrand, o.result, c.integral);
         }
     }
-    fs::create_dir_all(&out).expect("output directory");
     fs::write(format!("{out}/SCORECARD.md"), &md).expect("write SCORECARD.md");
     fs::write(format!("{out}/failures.tsv"), tsv).expect("write failures.tsv");
     println!("{md}");

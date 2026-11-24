@@ -95,7 +95,7 @@ cargo run -p rubi-integrate --release --bin rubi            # Int> x*sin(x)
 ./target/release/rubi --trace --var t < integrands.txt      # one integrand per line, # comments
 ```
 
-Options: `-x/--var`, `-t/--time`, `-b/--budget`, `--trace`, `--backtrack`,
+Options: `-x/--var`, `-t/--time`, `-b/--budget`, `--trace`, `--first-rule` (keep the first applicable rule, as Rubi does; by default later rules are tried when a result is not clean),
 `-c/--check` (differentiate back and simplify with sympy-extras-core). The exit
 status is 1 when an argument is not integrated or fails the check.
 

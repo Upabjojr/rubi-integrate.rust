@@ -201,6 +201,18 @@ pub fn to_expr(e: &Basic) -> R<Expr> {
         },
         Head::Undefined(u) => op(&u.name, ops(e.args())?),
         Head::Tuple => op("List", ops(e.args())?),
+        // Derivative(f(x), (x, n)) of an undefined f: Mathematica's
+        // Derivative[n][f][x], as the operation Derivative[n, f, x]
+        Head::Derivative if e.args().len() == 2 && e.args()[1].args().len() == 2 => {
+            let (g, count) = (&e.args()[0], &e.args()[1]);
+            match g.head() {
+                Head::Undefined(u) if g.args().len() == 1 && g.args()[0] == count.args()[0] => op(
+                    "Derivative",
+                    vec![to_expr(&count.args()[1])?, Expr::atom(&format!("s:{}", u.name)), to_expr(&count.args()[0])?],
+                ),
+                _ => return Err(RubiError::Type(format!("no omnimatch form for {e:?}"))),
+            }
+        }
         _ if e.args().is_empty() => Expr::atom(atom_name(e)?),
         other => return Err(RubiError::Type(format!("no omnimatch form for {other:?}"))),
     })
@@ -267,6 +279,20 @@ pub fn build(name: &str, args: Vec<Basic>) -> R<Basic> {
         "Power" if args.len() == 1 => args.into_iter().next().expect("one operand"),
         "Power" => pow(&args[0], &args[1])?,
         "List" => Basic::new(Head::Tuple, args),
+        // Derivative[n, f, x]: the n-th derivative of f(x) (f itself for n = 0)
+        "Derivative" if args.len() == 3 => {
+            let name = match args[1].head() {
+                Head::Symbol(s) => s.name.to_string(),
+                _ => undefined_name(&args[1]).map(str::to_string).ok_or_else(|| RubiError::Type(format!("Derivative of {:?}", args[1])))?,
+            };
+            let g = apply_undefined(&name, vec![args[2].clone()]);
+            let n = match args[0].head() {
+                Head::Rational { value, .. } if value.is_int() => sympy_extras_core::numbers::numer(value).to_string().parse::<u64>().ok(),
+                _ => None,
+            }
+            .ok_or_else(|| RubiError::Type(format!("Derivative of order {:?}", args[0])))?;
+            if n == 0 { g } else { sympy_extras_core::core::function::derivative_node(&g, &[(args[2].clone(), n)]) }
+        }
         // Gamma[a, z] is the upper incomplete gamma function (sympy-extras-core's
         // uppergamma), Gamma[a, z0, z1] = Gamma[a, z0] - Gamma[a, z1]
         "Gamma" if args.len() == 2 => sympy_extras_core::functions::apply_function(Function::UpperGamma, &args)?,

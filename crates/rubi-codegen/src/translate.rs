@@ -146,6 +146,11 @@ fn pattern_code(p: &FF, ctx: Ctx, info: &mut PatternInfo) -> Result<String, Skip
         }),
         FF::Str(_) => Err(Skip::Form("string in pattern".into())),
         FF::Node(head, args) => {
+            // Derivative[n][f][x]: the bridge's Derivative[n, f, x]
+            if let Some((n, f, y)) = derivative_parts(p) {
+                let ops = [pattern_code(n, Ctx::Other, info)?, pattern_code(f, Ctx::Other, info)?, pattern_code(y, Ctx::Other, info)?];
+                return Ok(format!("pat::call(\"Derivative\", vec![{}])", ops.join(", ")));
+            }
             if let FF::Node(..) = head.as_ref() {
                 // F_[args]: a wildcard head
                 if let Some(name) = head.pattern_name() {
@@ -198,7 +203,22 @@ fn pattern_code(p: &FF, ctx: Ctx, info: &mut PatternInfo) -> Result<String, Skip
                 }
                 "Plus" | "Times" => {
                     let c = if name == "Plus" { Ctx::Plus } else { Ctx::Times };
-                    let ops = args.iter().map(|a| pattern_code(a, c, info)).collect::<Result<Vec<_>, _>>()?;
+                    let mut ops = Vec::new();
+                    for a in args {
+                        // `Complex[0, fz_]` (a factor `I*fz`, `fz` a real number): `I`
+                        // and `fz` as two factors, `fz` defaulting to 1 (as `I` is
+                        // `Complex[0, 1]`)
+                        if c == Ctx::Times && a.is("Complex") && a.args().len() == 2 && a.args()[0].atom() == Some("0") {
+                            if let Some(fz) = a.args()[1].pattern_name().filter(|_| a.args()[1].args()[1].is("Blank") && a.args()[1].args()[1].args().is_empty()) {
+                                info.head_tests.push((fz.to_string(), "RealNumber".to_string()));
+                                info.vars.insert(fz.to_string());
+                                ops.push("pat::lit(i_())".to_string());
+                                ops.push(format!("pat::opt({fz:?}, pat::int(1))"));
+                                continue;
+                            }
+                        }
+                        ops.push(pattern_code(a, c, info)?);
+                    }
                     Ok(format!("pat::{}(vec![{}])", name.to_lowercase(), ops.join(", ")))
                 }
                 "Power" => {
@@ -231,6 +251,16 @@ fn pattern_code(p: &FF, ctx: Ctx, info: &mut PatternInfo) -> Result<String, Skip
             }
         }
     }
+}
+
+/// `(n, f, x)` of `Derivative[n][f][x]`.
+fn derivative_parts(e: &FF) -> Option<(&FF, &FF, &FF)> {
+    let FF::Node(h1, xs) = e else { return None };
+    let FF::Node(h2, fs) = h1.as_ref() else { return None };
+    if !h2.is("Derivative") || h2.args().len() != 1 || fs.len() != 1 || xs.len() != 1 {
+        return None;
+    }
+    Some((&h2.args()[0], &fs[0], &xs[0]))
 }
 
 /// The pattern in the form of an evaluated expression: the parser of the
@@ -360,6 +390,7 @@ impl Emitter<'_> {
                 "Symbol" => "symbol_q",
                 "Integer" => "integer_q",
                 "Rational" => "fraction_q",
+                "RealNumber" => "rational_q",
                 other => return Err(Skip::Form(format!("head test {other}"))),
             };
             checks.push(format!("truth(&u::{check}(&[{}.clone()])?)", var(v)));
@@ -397,6 +428,14 @@ impl Emitter<'_> {
             }
             FF::Str(s) => Ok(format!("string({s:?})")),
             FF::Node(head, args) => {
+                if let Some((k, f, y)) = derivative_parts(e) {
+                    return Ok(format!(
+                        "build(\"Derivative\", vec![{}, {}, {}])?",
+                        self.emit(k, scope)?,
+                        self.emit(f, scope)?,
+                        self.emit(y, scope)?
+                    ));
+                }
                 let name = match head.as_ref() {
                     FF::Atom(name) => name.as_str(),
                     _ => return Err(Skip::Form(format!("compound head {head}"))),
@@ -571,6 +610,7 @@ pub fn translate_rule(lhs: &FF, rhs: &FF, number: usize, ctx: &Context) -> Resul
             "Symbol" => "symbol_q",
             "Integer" => "integer_q",
             "Rational" => "fraction_q",
+            "RealNumber" => "rational_q",
             other => return Err(Skip::Form(format!("head test {other}"))),
         };
         items.push_str(&format!(

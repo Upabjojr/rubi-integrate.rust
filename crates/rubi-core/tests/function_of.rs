@@ -32,3 +32,21 @@ fn function_of_trig() {
     // (a + b*x)^3 is a function of a + b*x
     assert!(truth(&function_of_q(&[p("a + b*x"), p("(a + b*x)**3"), x]).unwrap()));
 }
+
+#[test]
+fn small_predicates() {
+    use rubi_core::utils::{expand_trig_to_exp, perfect_square_q, power_of_linear_q, quotient_of_linears_q};
+    let x = p("x");
+    assert!(truth(&perfect_square_q(&[p("9/4")]).unwrap()));
+    assert!(!truth(&perfect_square_q(&[p("2")]).unwrap()));
+    assert!(truth(&perfect_square_q(&[p("a**2*b**4")]).unwrap()));
+    assert!(truth(&power_of_linear_q(&[p("(a + b*x)**3"), x.clone()]).unwrap()));
+    assert!(truth(&power_of_linear_q(&[p("x**2 + 2*x + 1"), x.clone()]).unwrap()));
+    assert!(!truth(&power_of_linear_q(&[p("x**2 + 1"), x.clone()]).unwrap()));
+    assert!(truth(&quotient_of_linears_q(&[p("(a + b*x)/(c + d*x)"), x.clone()]).unwrap()));
+    assert!(truth(&quotient_of_linears_q(&[p("3 + 2/(c + d*x)"), x.clone()]).unwrap()));
+    assert!(!truth(&quotient_of_linears_q(&[p("a + b*x"), x.clone()]).unwrap()));
+    // sinh(x) = exp(x)/2 - exp(-x)/2
+    let e = expand_trig_to_exp(&[p("sinh(x)"), x]).unwrap();
+    assert_eq!(sstr(&e), sstr(&p("exp(x)/2 - exp(-x)/2")));
+}

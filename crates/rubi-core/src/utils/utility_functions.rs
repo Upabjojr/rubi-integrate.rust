@@ -297,6 +297,11 @@ pub fn exponent(a: &[Basic]) -> R<Basic> {
         return Ok(sympy_extras_core::core::basic::Basic::atom(Head::NegativeInfinity));
     }
     let terms: Vec<Basic> = if e.is_add() { e.args().to_vec() } else { vec![e] };
+    // `Exponent[u, x, Min]`: the lowest exponent instead of the highest
+    let order: i32 = match a.get(2).map(|h| h.head()) {
+        Some(Head::Symbol(s)) if s.name == "Min" => -1,
+        _ => 1,
+    };
     let mut best: Option<Basic> = None;
     for t in terms {
         let k = match split_power(&t, x)? {
@@ -306,7 +311,7 @@ pub fn exponent(a: &[Basic]) -> R<Basic> {
         best = Some(match best {
             None => k,
             Some(b) => {
-                if sympy_extras_core::core::relational::compare(&k, &b, &[1])? == Some(true) {
+                if sympy_extras_core::core::relational::compare(&k, &b, &[order])? == Some(true) {
                     k
                 } else {
                     b
@@ -1817,4 +1822,693 @@ pub fn function_of_exponential_function(a: &[Basic]) -> R<Basic> {
     expon_test(&mut st, &a[0], &a[1])?;
     let r = expon_function_aux(&st, &a[0], &a[1])?;
     super::rubi_utils::simplify_integrand(&[r, a[1].clone()])
+}
+
+/// `PerfectSquareQ[u]` (from older Rubi versions, as in the Python port):
+/// a rational with a rational square root, or a product of even powers.
+pub fn perfect_square_q(a: &[Basic]) -> R<Basic> {
+    fn perfect(u: &Basic) -> R<bool> {
+        if let Some(r) = rational(u) {
+            if *r <= Rat::from(0) {
+                return Ok(false);
+            }
+            return Ok(is_rational_number(&pow(u, &super::base::half())?));
+        }
+        if u.is_pow() {
+            return Ok(is_even(&u.args()[1]));
+        }
+        if u.is_mul() {
+            for f in u.args() {
+                if !perfect(f)? {
+                    return Ok(false);
+                }
+            }
+            return Ok(true);
+        }
+        if u.is_add() {
+            let s = simplify_small(u)?;
+            return if s.is_add() { Ok(false) } else { perfect(&s) };
+        }
+        Ok(false)
+    }
+    Ok(boolean(perfect(&a[0])?))
+}
+
+/// `PowerOfLinearQ[u, x]` (from older Rubi versions, as in the Python port):
+/// `u` is `w^m` with `m` free of `x` and `w` a power of a linear binomial
+/// (a polynomial whose square-free factorization is one linear factor).
+pub fn power_of_linear_q(a: &[Basic]) -> R<Basic> {
+    let (u, x) = (&a[0], &a[1]);
+    let (w, m) = power_parts(u).unwrap_or((u.clone(), Basic::one()));
+    if !is_free(&m, x) || poly_degree(&w, x)?.is_none() {
+        return Ok(fls());
+    }
+    if poly_degree(&w, x)? == Some(1) {
+        return Ok(tru());
+    }
+    if rational(&m).is_some_and(|r| r.is_int()) {
+        let f = sympy_extras_core::polys::polytools::sqf(&w, &[], false)?;
+        let (base, n) = power_parts(&f).unwrap_or((f.clone(), Basic::one()));
+        let base = super::rubi_utils::nonfree_factors(&[base, x.clone()])?;
+        return Ok(boolean(is_free(&n, x) && poly_degree(&base, x)? == Some(1)));
+    }
+    Ok(fls())
+}
+
+/// `QuotientOfLinearsParts[u, x]`: `{a, b, c, d}` with `u = (a + b*x)/(c + d*x)`.
+fn linears_parts(u: &Basic, x: &Basic) -> R<Option<[Basic; 4]>> {
+    let (zero, one) = (Basic::zero(), Basic::one());
+    if u == x {
+        return Ok(Some([zero.clone(), one.clone(), one, zero]));
+    }
+    if is_free(u, x) {
+        return Ok(Some([u.clone(), zero.clone(), one, zero]));
+    }
+    if poly_degree(u, x)? == Some(1) {
+        return Ok(Some([coeff(u, x, 0)?, coeff(u, x, 1)?, one, zero]));
+    }
+    if u.is_mul() {
+        let free: Vec<Basic> = u.args().iter().filter(|f| is_free(f, x)).cloned().collect();
+        if !free.is_empty() {
+            let k = mul(&free)?;
+            let rest = super::rubi_utils::nonfree_factors(&[u.clone(), x.clone()])?;
+            return Ok(linears_parts(&rest, x)?.map(|[p, q, r, s]| {
+                [mul(&[k.clone(), p]).unwrap_or(Basic::zero()), mul(&[k.clone(), q]).unwrap_or(Basic::zero()), r, s]
+            }));
+        }
+        let (n, d) = as_numer_denom(u)?;
+        if poly_degree(&n, x)?.is_some_and(|k| k <= 1) && poly_degree(&d, x)? == Some(1) {
+            return Ok(Some([coeff(&n, x, 0)?, coeff(&n, x, 1)?, coeff(&d, x, 0)?, coeff(&d, x, 1)?]));
+        }
+        return Ok(None);
+    }
+    if u.is_add() {
+        let free: Vec<Basic> = u.args().iter().filter(|t| is_free(t, x)).cloned().collect();
+        if !free.is_empty() {
+            let k = add(&free)?;
+            let rest: Vec<Basic> = u.args().iter().filter(|t| !is_free(t, x)).cloned().collect();
+            let Some([p, q, r, s]) = linears_parts(&add(&rest)?, x)? else { return Ok(None) };
+            return Ok(Some([add(&[p, mul(&[k.clone(), r.clone()])?])?, add(&[q, mul(&[k, s.clone()])?])?, r, s]));
+        }
+        return Ok(None);
+    }
+    if u.is_pow() && u.args()[1] == Basic::negative_one() {
+        return Ok(linears_parts(&u.args()[0], x)?.map(|[p, q, r, s]| [r, s, p, q]));
+    }
+    Ok(None)
+}
+
+/// `QuotientOfLinearsQ[u, x]`: `u` is `(a + b*x)/(c + d*x)` with `b`, `d` not 0.
+pub fn quotient_of_linears_q(a: &[Basic]) -> R<Basic> {
+    let x = &a[1];
+    for u in items(&a[0]) {
+        match linears_parts(&u, x)? {
+            Some([_, b, _, d]) if !is_zero(&b)? && !is_zero(&d)? => {}
+            _ => return Ok(fls()),
+        }
+    }
+    Ok(tru())
+}
+
+/// `QuotientOfLinearsParts[u, x]`, as a list.
+pub fn quotient_of_linears_parts(a: &[Basic]) -> R<Basic> {
+    match linears_parts(&a[0], &a[1])? {
+        Some(p) => Ok(list(p.to_vec())),
+        None => Ok(list(vec![a[0].clone(), Basic::zero(), Basic::one(), Basic::zero()])),
+    }
+}
+
+/// `ExpandTrigToExp[u, x]` and `ExpandTrigToExp[u, v, x]`: `v` (times `u`)
+/// with its trig and hyperbolic functions rewritten as exponentials
+/// (sympy-extras-core's `rewrite(.., "exp")`), expanded.
+pub fn expand_trig_to_exp(a: &[Basic]) -> R<Basic> {
+    let (u, v, x) = if a.len() == 2 { (Basic::one(), a[0].clone(), a[1].clone()) } else { (a[0].clone(), a[1].clone(), a[2].clone()) };
+    let hints = sympy_extras_core::core::rewriting::RewriteHints::default();
+    let w = sympy_extras_core::core::rewriting::rewrite(&activate(&v)?, &[], "exp", &hints)?;
+    let si = |t: &Basic| super::rubi_utils::simplify_integrand(&[mul(&[u.clone(), t.clone()])?, x.clone()]);
+    let w = if w.is_add() { add(&w.args().iter().map(si).collect::<R<Vec<_>>>()?)? } else { si(&w)? };
+    let free = super::rubi_utils::free_factors(&[w.clone(), x.clone()])?;
+    let nonfree = super::rubi_utils::nonfree_factors(&[w, x.clone()])?;
+    super::rubi_utils::expand_integrand(&[free, nonfree, x])
+}
+
+fn int_value(e: &Basic) -> Option<Int> {
+    rational(e).filter(|r| r.is_int()).map(numer)
+}
+
+/// `PowerVariableDegree[u, m, c, x]`: `{n, c}` when every power of `c*x` in
+/// `u` has a degree that is a multiple of `n`.
+fn power_variable_degree(u: &Basic, m: Basic, c: Basic, x: &Basic) -> R<Option<(Basic, Basic)>> {
+    if is_free(u, x) {
+        return Ok(Some((m, c)));
+    }
+    if u.args().is_empty() || calculus_q(u) {
+        return Ok(None);
+    }
+    if u.is_pow() {
+        let q = div(&u.args()[0], x)?;
+        if is_free(&q, x) {
+            let e = &u.args()[1];
+            if is_zero(&m)? || (m == *e && c == q) {
+                return Ok(Some((e.clone(), q)));
+            }
+            if let (Some(a), Some(b)) = (int_value(e), int_value(&m)) {
+                let g = sympy_extras_core::numbers::gcd(&a, &b);
+                if g > Int::from(1) && c == q {
+                    return Ok(Some((Basic::integer(g), c)));
+                }
+            }
+            return Ok(None);
+        }
+    }
+    let mut lst = (m, c);
+    for v in u.args() {
+        match power_variable_degree(v, lst.0, lst.1, x)? {
+            Some(l) => lst = l,
+            None => return Ok(None),
+        }
+    }
+    Ok(Some(lst))
+}
+
+/// `PowerVariableSubst[u, m, x]`: `u` with `x^(n/m)` for each `(c*x)^n`.
+fn power_variable_subst(u: &Basic, m: &Basic, x: &Basic) -> R<Basic> {
+    if is_free(u, x) || u.args().is_empty() || calculus_q(u) {
+        return Ok(u.clone());
+    }
+    if u.is_pow() && is_free(&div(&u.args()[0], x)?, x) {
+        return Ok(pow(x, &div(&u.args()[1], m)?)?);
+    }
+    let args: Vec<Basic> = u.args().iter().map(|v| power_variable_subst(v, m, x)).collect::<R<_>>()?;
+    Ok(sympy_extras_core::core::function::rebuild_evaluated(u, args)?)
+}
+
+/// `PowerVariableExpn[u, m, x]`: for `u` a function of `(c*x)^n`, the list
+/// `{x^(m/n)*u', n, c}` with `x` for `(c*x)^n` in `u'`; else `False`.
+pub fn power_variable_expn(a: &[Basic]) -> R<Basic> {
+    let (u, m, x) = (&a[0], &a[1], &a[2]);
+    if int_value(m).is_none() {
+        return Ok(fls());
+    }
+    let Some((n, c)) = power_variable_degree(u, m.clone(), Basic::one(), x)? else { return Ok(fls()) };
+    let v = mul(&[pow(x, &div(m, &n)?)?, power_variable_subst(u, &n, x)?])?;
+    Ok(list(vec![v, n, c]))
+}
+
+/// `TryPureTanSubst[u, x]`: `u` is not `F[c*(a + b*G[v])]` for `F` an
+/// inverse tangent or cotangent (circular or hyperbolic), `G` a tangent or
+/// cotangent and `v` linear in `x`.
+pub fn try_pure_tan_subst(a: &[Basic]) -> R<Basic> {
+    let (u, x) = (&a[0], &a[1]);
+    let head_is = |e: &Basic, fs: &[Function]| matches!(e.head(), Head::Function(f) if fs.contains(f));
+    if !head_is(u, &[Function::Atan, Function::Acot, Function::Atanh, Function::Acoth]) || u.args().len() != 1 {
+        return Ok(tru());
+    }
+    // c*(a + b*G[v]): strip the factors and then the terms free of x
+    let mut w = u.args()[0].clone();
+    if w.is_mul() {
+        w = super::rubi_utils::nonfree_factors(&[w, x.clone()])?;
+    }
+    if w.is_add() {
+        w = super::rubi_utils::nonfree_terms(&[w, x.clone()])?;
+        if w.is_mul() {
+            w = super::rubi_utils::nonfree_factors(&[w, x.clone()])?;
+        }
+    }
+    let g = head_is(&w, &[Function::Tan, Function::Cot, Function::Tanh, Function::Coth]) && w.args().len() == 1;
+    Ok(boolean(!(g && is_linear(&w.args()[0], x)?)))
+}
+
+/// `LeadFactor[u]` (the first factor of a product).
+fn lead_factor(u: &Basic) -> Basic {
+    if u.is_mul() { lead_factor(&u.args()[0]) } else { u.clone() }
+}
+
+/// `MinimumDegree[d1, d2]`.
+fn minimum_degree(d1: &Basic, d2: &Basic) -> R<Basic> {
+    match (rational(d1), rational(d2)) {
+        (Some(p), Some(q)) => Ok(if p <= q { d1.clone() } else { d2.clone() }),
+        (Some(_), None) => Ok(d1.clone()),
+        (None, Some(_)) => Ok(d2.clone()),
+        (None, None) => {
+            let d = simplify_small(&sub(d1, d2)?)?;
+            Ok(match rational(&d) {
+                Some(r) if *r > Rat::from(0) => d2.clone(),
+                _ => d1.clone(),
+            })
+        }
+    }
+}
+
+/// `MonomialFactor[u, x]`: `{n, v}` with `u = x^n*v`.
+fn monomial_factor(u: &Basic, x: &Basic) -> R<(Basic, Basic)> {
+    let (zero, one) = (Basic::zero(), Basic::one());
+    if u.args().is_empty() {
+        return Ok(if u == x { (one.clone(), one) } else { (zero, u.clone()) });
+    }
+    if u.is_pow() {
+        let (b, e) = (&u.args()[0], &u.args()[1]);
+        if int_value(e).is_some() {
+            let (n, v) = monomial_factor(b, x)?;
+            return Ok((mul(&[n, e.clone()])?, pow(&v, e)?));
+        }
+        return Ok(if b == x && is_free(e, x) { (e.clone(), one) } else { (zero, u.clone()) });
+    }
+    if u.is_mul() {
+        let (mut n, mut v) = (zero, Vec::new());
+        for f in u.args() {
+            let (k, w) = monomial_factor(f, x)?;
+            n = add(&[n, k])?;
+            v.push(w);
+        }
+        return Ok((n, mul(&v)?));
+    }
+    if u.is_add() {
+        let parts: Vec<(Basic, Basic)> = u.args().iter().map(|t| monomial_factor(t, x)).collect::<R<_>>()?;
+        let mut deg = parts[0].0.clone();
+        for (k, _) in &parts[1..] {
+            deg = minimum_degree(&deg, k)?;
+        }
+        if is_zero(&deg)? || rational(&deg).is_some_and(|r| *r < Rat::from(0)) {
+            return Ok((zero, u.clone()));
+        }
+        let ts: Vec<Basic> = parts.iter().map(|(k, w)| Ok(mul(&[pow(x, &sub(k, &deg)?)?, w.clone()])?)).collect::<R<_>>()?;
+        return Ok((deg, add(&ts)?));
+    }
+    Ok((zero, u.clone()))
+}
+
+/// `DivideDegreesOfFactors[u, n]`.
+fn divide_degrees_of_factors(u: &Basic, n: &Basic) -> R<Basic> {
+    let one = |f: &Basic| -> R<Basic> {
+        let (b, d) = if f.is_pow() { (f.args()[0].clone(), f.args()[1].clone()) } else { (f.clone(), Basic::one()) };
+        Ok(pow(&b, &div(&d, n)?)?)
+    };
+    if u.is_mul() {
+        return Ok(mul(&u.args().iter().map(one).collect::<R<Vec<_>>>()?)?);
+    }
+    one(u)
+}
+
+/// The `{a, b}` of `FunctionOfLinear[u, a, b, x, flag]`: `None` for
+/// `False`, `Some(None)` for `{False, False}`.
+type LinearState = Option<(Basic, Basic)>;
+
+fn function_of_linear_aux(u: &Basic, st: LinearState, x: &Basic, flag: bool) -> R<Option<LinearState>> {
+    if is_free(u, x) {
+        return Ok(Some(st));
+    }
+    if calculus_q(u) {
+        return Ok(None);
+    }
+    if is_linear(u, x)? {
+        let (c0, c1) = (coeff(u, x, 0)?, coeff(u, x, 1)?);
+        let Some((a, b)) = st else { return Ok(Some(Some((c0, c1)))) };
+        // CommonFactors[{b, c1}]: their sympy-extras-core gcd and b over it
+        let g = sympy_extras_core::polys::polytools::gcd_expr(&b, &c1, &[])?;
+        let b_rest = div(&b, &g)?;
+        if is_zero(&c0)? && !flag {
+            return Ok(Some(Some((Basic::zero(), g))));
+        }
+        if is_zero(&sub(&mul(&[b, c0])?, &mul(&[a.clone(), c1])?)?)? {
+            return Ok(Some(Some((div(&a, &b_rest)?, g))));
+        }
+        return Ok(Some(Some((Basic::zero(), Basic::one()))));
+    }
+    if u.is_pow() && is_free(&u.args()[0], x) {
+        return function_of_linear_aux(&mul(&[log_of(&u.args()[0])?, u.args()[1].clone()])?, st, x, false);
+    }
+    if u.is_mul() && !is_zero(&monomial_factor(u, x)?.0)? {
+        return Ok(None);
+    }
+    let mut st = st;
+    for v in u.args() {
+        match function_of_linear_aux(v, st, x, u.is_add())? {
+            Some(s) => st = s,
+            None => return Ok(None),
+        }
+    }
+    Ok(Some(st))
+}
+
+/// `FunctionOfLinearSubst[u, a, b, x]`.
+fn function_of_linear_subst(u: &Basic, a: &Basic, b: &Basic, x: &Basic) -> R<Basic> {
+    if is_free(u, x) {
+        return Ok(u.clone());
+    }
+    if is_linear(u, x)? {
+        let c1 = coeff(u, x, 1)?;
+        let t = if c1 == *b { Basic::one() } else { div(&c1, b)? };
+        return Ok(add(&[coeff(u, x, 0)?, mul(&[int(-1), a.clone(), t.clone()])?, mul(&[t, x.clone()])?])?);
+    }
+    if u.is_pow() && is_free(&u.args()[0], x) {
+        let e = function_of_linear_subst(&mul(&[log_of(&u.args()[0])?, u.args()[1].clone()])?, a, b, x)?;
+        return Ok(pow(&super::base::e_(), &simplify_small(&e)?)?);
+    }
+    if u.is_mul() {
+        let (n, v) = monomial_factor(u, x)?;
+        if !is_zero(&n)? {
+            let neg = rational(&lead_factor(&v)).is_some_and(|r| *r < Rat::from(0));
+            let w = if neg { mul(&[int(-1), v])? } else { v };
+            let s = pow(&function_of_linear_subst(&mul(&[divide_degrees_of_factors(&w, &n)?, x.clone()])?, a, b, x)?, &n)?;
+            return Ok(if neg { mul(&[int(-1), s])? } else { s });
+        }
+    }
+    let args: Vec<Basic> = u.args().iter().map(|v| function_of_linear_subst(v, a, b, x)).collect::<R<_>>()?;
+    Ok(sympy_extras_core::core::function::rebuild_evaluated(u, args)?)
+}
+
+/// `FunctionOfLinear[u, x]`: for `u` a function of some linear `a + b*x`,
+/// `{f(x), a, b}` with `u = f(a + b*x)`; else `False`.
+pub fn function_of_linear(a: &[Basic]) -> R<Basic> {
+    let (u, x) = (&a[0], &a[1]);
+    let Some(Some((p, q))) = function_of_linear_aux(u, None, x, false)? else { return Ok(fls()) };
+    if is_zero(&p)? && q == Basic::one() {
+        return Ok(fls());
+    }
+    Ok(list(vec![function_of_linear_subst(u, &p, &q, x)?, p, q]))
+}
+
+/// `InverseFunctionOfLinear[u, x]`: the first subexpression `g[a + b*x]` of
+/// `u` with `g` an inverse function; else `False`.
+pub fn inverse_function_of_linear(a: &[Basic]) -> R<Basic> {
+    fn find(u: &Basic, x: &Basic) -> R<Option<Basic>> {
+        if u.args().is_empty() || calculus_q(u) || is_free(u, x) {
+            return Ok(None);
+        }
+        if is_inverse_function(u) && is_linear(&u.args()[0], x)? {
+            return Ok(Some(u.clone()));
+        }
+        for v in u.args() {
+            if let Some(w) = find(v, x)? {
+                return Ok(Some(w));
+            }
+        }
+        Ok(None)
+    }
+    Ok(find(&a[0], &a[1])?.unwrap_or_else(fls))
+}
+
+/// `FractionalPowerQ[u]`: a power with a fractional exponent.
+fn is_fractional_power(u: &Basic) -> bool {
+    u.is_pow() && rational(&u.args()[1]).is_some_and(|r| !r.is_int())
+}
+
+/// `FractionalPowerOfLinear[u, n, v, x]`: `{n, a + b*x}` for the powers
+/// `(a + b*x)^(m/n)` of `u` (one linear base; `n` the lcm of the
+/// denominators).
+fn fractional_power_of_linear(u: &Basic, n: Int, v: Option<Basic>, x: &Basic) -> R<Option<(Int, Option<Basic>)>> {
+    if u.args().is_empty() || is_free(u, x) {
+        return Ok(Some((n, v)));
+    }
+    if calculus_q(u) {
+        return Ok(None);
+    }
+    if is_fractional_power(u) && is_linear(&u.args()[0], x)? {
+        let same = match &v {
+            None => true,
+            Some(w) => is_zero(&sub(&u.args()[0], w)?)?,
+        };
+        if same {
+            let d = denom(rational(&u.args()[1]).expect("fractional"));
+            return Ok(Some((int_lcm(&d, &n), Some(u.args()[0].clone()))));
+        }
+    }
+    let mut lst = (n, v);
+    for w in u.args() {
+        match fractional_power_of_linear(w, lst.0, lst.1, x)? {
+            Some(l) => lst = l,
+            None => return Ok(None),
+        }
+    }
+    Ok(Some(lst))
+}
+
+/// `SubstForFractionalPower[u, v, n, w, x]`: `u` with `x^(n*m)` for `v^m`
+/// and `w` for `x`.
+fn subst_for_fractional_power(u: &Basic, v: &Basic, n: &Basic, w: &Basic, x: &Basic) -> R<Basic> {
+    if u.args().is_empty() {
+        return Ok(if u == x { w.clone() } else { u.clone() });
+    }
+    if is_fractional_power(u) && is_zero(&sub(&u.args()[0], v)?)? {
+        return Ok(pow(x, &mul(&[n.clone(), u.args()[1].clone()])?)?);
+    }
+    let args: Vec<Basic> = u.args().iter().map(|t| subst_for_fractional_power(t, v, n, w, x)).collect::<R<_>>()?;
+    Ok(sympy_extras_core::core::function::rebuild_evaluated(u, args)?)
+}
+
+/// `SubstForFractionalPowerOfLinear[u, x]`: for `u` with powers
+/// `(a + b*x)^(m/n)`, `{v, n, a + b*x, 1/b}` where `v` is `u` with `x^m` for
+/// them, `-a/b + x^n/b` for `x`, times `x^(n-1)` (its factors free of `x`
+/// moved to the last item); else `False`.
+pub fn subst_for_fractional_power_of_linear(a: &[Basic]) -> R<Basic> {
+    let (u, x) = (&a[0], &a[1]);
+    let Some((n, Some(lin))) = fractional_power_of_linear(u, Int::from(1), None, x)? else { return Ok(fls()) };
+    let nb = Basic::integer(n);
+    let (c0, c1) = (coeff(&lin, x, 0)?, coeff(&lin, x, 1)?);
+    let w = add(&[mul(&[int(-1), div(&c0, &c1)?])?, div(&pow(x, &nb)?, &c1)?])?;
+    let s = subst_for_fractional_power(u, &lin, &nb, &w, x)?;
+    let tmp = simplify_small(&mul(&[pow(x, &sub(&nb, &Basic::one())?)?, s])?)?;
+    let nonfree = super::rubi_utils::nonfree_factors(&[tmp.clone(), x.clone()])?;
+    let free = super::rubi_utils::free_factors(&[tmp, x.clone()])?;
+    Ok(list(vec![nonfree, nb, lin, div(&free, &c1)?]))
+}
+
+/// `FractionalPowerOfQuotientOfLinears[u, n, v, x]`: `{n, (a+b*x)/(c+d*x)}`
+/// for the powers `((a + b*x)/(c + d*x))^(m/n)` of `u` (one base).
+fn fractional_power_of_quotient(u: &Basic, n: Int, v: Option<Basic>, x: &Basic) -> R<Option<(Int, Option<Basic>)>> {
+    if u.args().is_empty() || is_free(u, x) {
+        return Ok(Some((n, v)));
+    }
+    if calculus_q(u) {
+        return Ok(None);
+    }
+    if is_fractional_power(u) {
+        let b = &u.args()[0];
+        let quotient = truth(&quotient_of_linears_q(&[b.clone(), x.clone()])?) && !is_linear(b, x)?;
+        let same = match &v {
+            None => true,
+            Some(w) => is_zero(&sub(b, w)?)?,
+        };
+        if quotient && same {
+            let d = denom(rational(&u.args()[1]).expect("fractional"));
+            return Ok(Some((int_lcm(&d, &n), Some(b.clone()))));
+        }
+    }
+    let mut lst = (n, v);
+    for w in u.args() {
+        match fractional_power_of_quotient(w, lst.0, lst.1, x)? {
+            Some(l) => lst = l,
+            None => return Ok(None),
+        }
+    }
+    Ok(Some(lst))
+}
+
+/// `SubstForFractionalPowerOfQuotientOfLinears[u, x]`: for `u` with powers
+/// `((a + b*x)/(c + d*x))^(m/n)`, `{v, n, (a + b*x)/(c + d*x), b*c - a*d}`
+/// for the substitution `x -> (-a + c*x^n)/(b - d*x^n)`; else `False`.
+pub fn subst_for_fractional_power_of_quotient_of_linears(a: &[Basic]) -> R<Basic> {
+    let (u, x) = (&a[0], &a[1]);
+    let Some((n, Some(tmp))) = fractional_power_of_quotient(u, Int::from(1), None, x)? else { return Ok(fls()) };
+    let Some([p, q, r, s]) = linears_parts(&tmp, x)? else { return Ok(fls()) };
+    if is_zero(&s)? {
+        return Ok(fls());
+    }
+    let nb = Basic::integer(n);
+    let xn = pow(x, &nb)?;
+    let den = sub(&q, &mul(&[s.clone(), xn.clone()])?)?;
+    let w = div(&add(&[mul(&[int(-1), p.clone()])?, mul(&[r.clone(), xn])?])?, &den)?;
+    let body = mul(&[pow(x, &sub(&nb, &Basic::one())?)?, subst_for_fractional_power(u, &tmp, &nb, &w, x)?, pow(&den, &int(-2))?])?;
+    let lst = simplify_small(&body)?;
+    let nonfree = super::rubi_utils::nonfree_factors(&[lst.clone(), x.clone()])?;
+    let free = super::rubi_utils::free_factors(&[lst, x.clone()])?;
+    let det = sub(&mul(&[q, r])?, &mul(&[p, s])?)?;
+    Ok(list(vec![nonfree, nb, tmp, mul(&[free, det])?]))
+}
+
+fn subst_for_fractional_power_aux_q(u: &Basic, v: &Basic, x: &Basic) -> R<bool> {
+    if u.args().is_empty() {
+        return Ok(false);
+    }
+    if is_fractional_power(u) && is_zero(&sub(&u.args()[0], v)?)? {
+        return Ok(true);
+    }
+    for w in u.args() {
+        if subst_for_fractional_power_aux_q(w, v, x)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn subst_for_fractional_power_test(u: &Basic, v: &Basic, x: &Basic) -> R<bool> {
+    if u.args().is_empty() || is_free(u, x) {
+        return Ok(true);
+    }
+    if is_fractional_power(u) {
+        return subst_for_fractional_power_aux_q(u, v, x);
+    }
+    for w in u.args() {
+        if !subst_for_fractional_power_test(w, v, x)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// `SubstForFractionalPowerQ[u, v, x]`: the substitution `x = v^(1/n)`
+/// does not complicate the algebraic subexpressions of `u`.
+pub fn subst_for_fractional_power_q(a: &[Basic]) -> R<Basic> {
+    Ok(boolean(subst_for_fractional_power_test(&a[0], &a[1], &a[2])?))
+}
+
+/// `InverseFunction[f][x]` for the inverse functions `f` of the rules.
+fn inverse_function_of(f: Function, x: &Basic) -> R<Basic> {
+    use Function as F;
+    let g = match f {
+        F::Log => return Ok(pow(&super::base::e_(), x)?),
+        F::Asin => F::Sin,
+        F::Acos => F::Cos,
+        F::Atan => F::Tan,
+        F::Acot => F::Cot,
+        F::Asec => F::Sec,
+        F::Acsc => F::Csc,
+        F::Asinh => F::Sinh,
+        F::Acosh => F::Cosh,
+        F::Atanh => F::Tanh,
+        F::Acoth => F::Coth,
+        F::Asech => F::Sech,
+        F::Acsch => F::Csch,
+        other => return Err(RubiError::Type(format!("no inverse of {other:?}"))),
+    };
+    Ok(sympy_extras_core::functions::apply_function(g, std::slice::from_ref(x))?)
+}
+
+fn subst_for_inverse_aux(u: &Basic, v: &Basic, w: &Basic, x: &Basic) -> R<Basic> {
+    if u.args().is_empty() {
+        return Ok(if u == x { w.clone() } else { u.clone() });
+    }
+    let same_head = matches!((u.head(), v.head()), (Head::Function(f), Head::Function(g)) if f == g);
+    if same_head && !u.args().is_empty() && is_zero(&sub(&u.args()[0], &v.args()[0])?)? {
+        return Ok(x.clone());
+    }
+    let args: Vec<Basic> = u.args().iter().map(|t| subst_for_inverse_aux(t, v, w, x)).collect::<R<_>>()?;
+    Ok(sympy_extras_core::core::function::rebuild_evaluated(u, args)?)
+}
+
+/// `SubstForInverseFunction[u, v, x]`: `u` with `x` for `v = g[a + b*x]` and
+/// `(-a + h[x])/b` for `x` (`h` the inverse of `g`); with four arguments
+/// `SubstForInverseFunction[u, v, w, x]`, `w` for `x`.
+pub fn subst_for_inverse_function(a: &[Basic]) -> R<Basic> {
+    if a.len() == 4 {
+        return subst_for_inverse_aux(&a[0], &a[1], &a[2], &a[3]);
+    }
+    let (u, v, x) = (&a[0], &a[1], &a[2]);
+    let Head::Function(f) = v.head() else { return Err(RubiError::Type(format!("SubstForInverseFunction of {v:?}"))) };
+    let arg = &v.args()[0];
+    let w = div(&sub(&inverse_function_of(*f, x)?, &coeff(arg, x, 0)?)?, &coeff(arg, x, 1)?)?;
+    subst_for_inverse_aux(u, v, &w, x)
+}
+
+/// `FunctionOfSquareRootOfQuadratic[u, v, x]`: the quadratic under the
+/// square roots of `u` (one), or `None` for `False`.
+fn sqrt_quadratic_base(u: &Basic, v: Option<Basic>, x: &Basic) -> R<Option<Option<Basic>>> {
+    if u.args().is_empty() || is_free(u, x) {
+        return Ok(Some(v));
+    }
+    if u.is_pow() && is_free(&u.args()[1], x) {
+        let half_power = rational(&u.args()[1]).is_some_and(|r| !r.is_int() && denom(r) == Int::from(2));
+        if half_power && poly_degree(&u.args()[0], x)? == Some(2) {
+            return Ok(match &v {
+                Some(w) if *w != u.args()[0] => None,
+                _ => Some(Some(u.args()[0].clone())),
+            });
+        }
+        return sqrt_quadratic_base(&u.args()[0], v, x);
+    }
+    if u.is_mul() || u.is_add() {
+        let mut v = v;
+        for w in u.args() {
+            match sqrt_quadratic_base(w, v, x)? {
+                Some(s) => v = s,
+                None => return Ok(None),
+            }
+        }
+        return Ok(Some(v));
+    }
+    Ok(None)
+}
+
+/// `SquareRootOfQuadraticSubst[u, vv, xx, x]`: `u` with `vv^m` for the
+/// powers `q^(m/2)` of the quadratic `q`, and `xx` for `x`.
+fn sqrt_quadratic_subst(u: &Basic, vv: &Basic, xx: &Basic, x: &Basic) -> R<Basic> {
+    if u.args().is_empty() || is_free(u, x) {
+        return Ok(if u == x { xx.clone() } else { u.clone() });
+    }
+    if u.is_pow() && is_free(&u.args()[1], x) {
+        if let Some(r) = rational(&u.args()[1]).filter(|r| !r.is_int() && denom(r) == Int::from(2)) {
+            if poly_degree(&u.args()[0], x)? == Some(2) {
+                return Ok(pow(vv, &Basic::integer(numer(r)))?);
+            }
+        }
+        return Ok(pow(&sqrt_quadratic_subst(&u.args()[0], vv, xx, x)?, &u.args()[1])?);
+    }
+    let args: Vec<Basic> = u.args().iter().map(|t| sqrt_quadratic_subst(t, vv, xx, x)).collect::<R<_>>()?;
+    Ok(sympy_extras_core::core::function::rebuild_evaluated(u, args)?)
+}
+
+/// `FunctionOfSquareRootOfQuadratic[u, x]`: for `u` a function of
+/// `Sqrt[a + b*x + c*x^2]`, `{v, s, k}` for Euler's substitution `k`
+/// (1, 2 or 3) with `s` the new variable; else `False`.
+pub fn function_of_square_root_of_quadratic(a: &[Basic]) -> R<Basic> {
+    use crate::rule::pat::{dot, lit, opt, plus, power, times};
+    let pint = crate::rule::pat::int;
+    let (u, x) = (&a[0], &a[1]);
+    // x^m*(a + b*x^n)^p is integrated otherwise
+    let xp = x.clone();
+    let p = move || {
+        times(vec![
+            power(lit(xp.clone()), opt("m", pint(1))),
+            power(plus(vec![dot("a"), times(vec![opt("b", pint(1)), power(lit(xp.clone()), opt("n", pint(1)))])]), dot("p")),
+        ])
+    };
+    let binomial = match_q(u, p, |b| Ok(["a", "b", "m", "n", "p"].iter().all(|v| b.get(v).is_ok_and(|e| is_free(&e, x)))))?;
+    if truth(&binomial) {
+        return Ok(fls());
+    }
+    let Some(Some(tmp)) = sqrt_quadratic_base(u, None, x)? else { return Ok(fls()) };
+    let (a0, b0, c0) = (coeff(&tmp, x, 0)?, coeff(&tmp, x, 1)?, coeff(&tmp, x, 2)?);
+    let disc = sub(&pow(&b0, &int(2))?, &mul(&[int(4), a0.clone(), c0.clone()])?)?;
+    if (is_zero(&a0)? && is_zero(&b0)?) || is_zero(&disc)? {
+        return Ok(fls());
+    }
+    let x2 = pow(x, &int(2))?;
+    let root = pow(&tmp, &super::base::half())?;
+    let neg = |e: &Basic| mul(&[int(-1), e.clone()]);
+    if is_pos(&c0)? {
+        let s = rt(&[c0.clone(), int(2)])?;
+        let q = add(&[mul(&[a0.clone(), s.clone()])?, mul(&[b0.clone(), x.clone()])?, mul(&[s.clone(), x2.clone()])?])?;
+        let r = add(&[b0.clone(), mul(&[int(2), s.clone(), x.clone()])?])?;
+        let body = sqrt_quadratic_subst(u, &div(&q, &r)?, &div(&add(&[neg(&a0)?, x2.clone()])?, &r)?, x)?;
+        let v = simplify_small(&div(&mul(&[body, q])?, &pow(&r, &int(2))?)?)?;
+        return Ok(list(vec![v, simplify_small(&add(&[mul(&[s, x.clone()])?, root])?)?, int(2)]));
+    }
+    if is_pos(&a0)? {
+        let s = rt(&[a0.clone(), int(2)])?;
+        let q = add(&[mul(&[c0.clone(), s.clone()])?, neg(&mul(&[b0.clone(), x.clone()])?)?, mul(&[s.clone(), x2.clone()])?])?;
+        let r = sub(&c0, &x2)?;
+        let body = sqrt_quadratic_subst(u, &div(&q, &r)?, &div(&add(&[neg(&b0)?, mul(&[int(2), s.clone(), x.clone()])?])?, &r)?, x)?;
+        let v = simplify_small(&div(&mul(&[body, q])?, &pow(&r, &int(2))?)?)?;
+        return Ok(list(vec![v, simplify_small(&div(&add(&[neg(&s)?, root])?, x)?)?, int(1)]));
+    }
+    let s = rt(&[disc, int(2)])?;
+    let r = sub(&c0, &x2)?;
+    let vv = div(&neg(&mul(&[s.clone(), x.clone()])?)?, &r)?;
+    let xx_num = add(&[mul(&[b0.clone(), c0.clone()])?, mul(&[c0.clone(), s.clone()])?, mul(&[add(&[neg(&b0)?, s.clone()])?, x2])?])?;
+    let xx = neg(&div(&xx_num, &mul(&[int(2), c0.clone(), r.clone()])?)?)?;
+    let body = sqrt_quadratic_subst(u, &vv, &xx, x)?;
+    let v = simplify_small(&div(&mul(&[neg(&s)?, body, x.clone()])?, &pow(&r, &int(2))?)?)?;
+    let new = simplify_small(&div(&mul(&[int(2), c0.clone(), root])?, &add(&[b0, neg(&s)?, mul(&[int(2), c0, x.clone()])?])?)?)?;
+    Ok(list(vec![v, new, int(3)]))
 }

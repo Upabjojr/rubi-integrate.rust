@@ -1,5 +1,7 @@
 //! `cargo run -p rubi-integrate --example integrate -- "x*exp(x)" "1/(1 + x**2)"`:
-//! integrate each argument (SymPy syntax) in `x` with all the rules.
+//! integrate each argument (SymPy syntax) in `x` with all the rules
+//! (`RUBI_TRACE=1` prints the steps, `RUBI_TIME=10` limits each run to 10 s,
+//! `RUBI_FIRST_RULE=1` clears `Options::backtrack`).
 
 use std::time::Instant;
 
@@ -16,7 +18,11 @@ fn main() {
     for text in std::env::args().skip(1) {
         let f = parse(&text, true).expect("parse");
         let t = Instant::now();
-        let options = Options { trace, ..Options::new(rules) };
+        // RUBI_TIME=<seconds> limits each run; RUBI_BACKTRACK=1 tries later
+        // rules when a result is not clean
+        let time_limit = std::env::var("RUBI_TIME").ok().and_then(|s| s.parse().ok());
+        let backtrack = std::env::var("RUBI_FIRST_RULE").is_err();
+        let options = Options { trace, time_limit, backtrack, ..Options::new(rules) };
         match rubi_integrate_with(&f, &x, options) {
             Ok((r, steps)) => {
                 println!("Int({text}) = {}    [{:.2?}]", sstr(&r), t.elapsed());

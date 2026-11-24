@@ -96,7 +96,7 @@ pub mod rules {
             pub use rubi_rules_r1_17::r_1_4_3;
         }
         pub mod r_1_3_polynomial_products {
-            pub use rubi_rules_r1_16::r_1_3_3;
+            pub use rubi_rules_r1_17::r_1_3_3;
             pub use rubi_rules_r1_17::r_1_3_1;
             pub use rubi_rules_r1_17::r_1_3_2;
             pub use rubi_rules_r1_17::r_1_3_4;
@@ -119,7 +119,7 @@ pub mod rules {
         pub use rubi_rules_r3_01::r_3_1_4;
         pub use rubi_rules_r3_01::r_3_1_5;
         pub use rubi_rules_r3_01::r_3_3;
-        pub use rubi_rules_r3_01::r_3_4;
+        pub use rubi_rules_r3_02::r_3_4;
         pub use rubi_rules_r3_02::r_3_2_1;
         pub use rubi_rules_r3_02::r_3_2_2;
         pub use rubi_rules_r3_02::r_3_2_3;
@@ -167,7 +167,7 @@ pub mod rules {
         pub mod r_4_5_secant {
             pub use rubi_rules_r4_08::r_4_5_1_1;
             pub use rubi_rules_r4_08::r_4_5_1_2;
-            pub use rubi_rules_r4_08::r_4_5_1_3;
+            pub use rubi_rules_r4_09::r_4_5_1_3;
             pub use rubi_rules_r4_09::r_4_5_1_4;
             pub use rubi_rules_r4_09::r_4_5_2_1;
             pub use rubi_rules_r4_09::r_4_5_2_2;
@@ -181,12 +181,12 @@ pub mod rules {
         }
         pub mod r_4_7_miscellaneous {
             pub use rubi_rules_r4_10::r_4_7_1;
-            pub use rubi_rules_r4_10::r_4_7_2;
+            pub use rubi_rules_r4_11::r_4_7_2;
             pub use rubi_rules_r4_11::r_4_7_3;
             pub use rubi_rules_r4_11::r_4_7_4;
             pub use rubi_rules_r4_11::r_4_7_5;
             pub use rubi_rules_r4_11::r_4_7_6;
-            pub use rubi_rules_r4_11::r_4_7_7;
+            pub use rubi_rules_r4_12::r_4_7_7;
             pub use rubi_rules_r4_12::r_4_7_8;
             pub use rubi_rules_r4_12::r_4_7_9;
         }

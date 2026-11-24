@@ -105,6 +105,7 @@ struct State {
     budget: usize,
     memo: HashMap<Basic, Basic>,
     trace: Option<Vec<Step>>,
+    backtrack: bool,
 }
 
 thread_local! {
@@ -140,12 +141,20 @@ pub struct Options {
     /// `timeout`, checked at every reduction step and in its long loops);
     /// exceeding it is [`RubiError::Budget`].
     pub time_limit: Option<f64>,
+    /// `true` (the default): when the result of the first applicable rule
+    /// still has an unevaluated `Int`, the later matching rules are tried
+    /// too, and a clean result is preferred (a search that can grow
+    /// exponentially with the depth). `false` is Rubi's semantics: the first
+    /// rule, in priority order, whose conditions hold is applied and its
+    /// result kept. Backtracking scores higher while utilities are missing
+    /// (35.4% vs 33.0% on the 2026-11-24 scorecard).
+    pub backtrack: bool,
 }
 
 impl Options {
     /// The options of a run with `rules` (budget 50 000 steps, no trace).
     pub fn new(rules: &'static RuleSet) -> Options {
-        Options { rules, budget: 50_000, trace: false, time_limit: None }
+        Options { rules, budget: 50_000, trace: false, time_limit: None, backtrack: true }
     }
 }
 
@@ -169,6 +178,7 @@ pub fn rubi_integrate_with(f: &Basic, x: &Basic, options: Options) -> R<(Basic, 
         budget: options.budget,
         memo: HashMap::new(),
         trace: if options.trace { Some(Vec::new()) } else { None },
+        backtrack: options.backtrack,
     };
     STATE.with(|s| s.borrow_mut().push(state));
     let mut outcome: Option<R<Basic>> = None;
@@ -302,6 +312,11 @@ fn reduce(f: &Basic, x: &Basic) -> R<Basic> {
             .unwrap_or_else(|_| Err(RubiError::Type(format!("panic in {}", rule.label()))));
         match applied {
             Ok(r) if is_clean(&r) => {
+                with_state(|s| record(s, f, rule.label(), Status::Accepted));
+                return Ok(r);
+            }
+            Ok(r) if !with_state(|s| s.backtrack) => {
+                // Rubi: the first applicable rule wins, clean or not
                 with_state(|s| record(s, f, rule.label(), Status::Accepted));
                 return Ok(r);
             }

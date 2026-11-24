@@ -29,7 +29,8 @@ options:
   -t, --time SECS    time limit of each integration
   -b, --budget N     reduction-step budget (default 50000)
       --trace        print the rules applied
-      --backtrack    try later rules when a result is not clean
+      --first-rule   keep the first applicable rule's result (Rubi's way;
+                     the default tries later rules when a result is not clean)
   -c, --check        differentiate the result back and compare
   -h, --help         this help
 
@@ -80,7 +81,7 @@ fn fail(msg: &str) -> ! {
 }
 
 fn main() {
-    let mut s = Settings { var: "x".into(), time: None, budget: 50_000, trace: false, backtrack: false, check: false };
+    let mut s = Settings { var: "x".into(), time: None, budget: 50_000, trace: false, backtrack: true, check: false };
     let mut integrands = Vec::new();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -90,7 +91,7 @@ fn main() {
             "-t" | "--time" => s.time = Some(value(&a).parse().unwrap_or_else(|_| fail("bad --time"))),
             "-b" | "--budget" => s.budget = value(&a).parse().unwrap_or_else(|_| fail("bad --budget")),
             "--trace" => s.trace = true,
-            "--backtrack" => s.backtrack = true,
+            "--first-rule" => s.backtrack = false,
             "-c" | "--check" => s.check = true,
             "-h" | "--help" => {
                 println!("{USAGE}");

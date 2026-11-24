@@ -9,7 +9,9 @@ license = "MIT"
 authors = ["Francesco Bonazzi"]
 
 [workspace.dependencies]
-sympy-extras-core = { path = "../sympy-extras/crates/sympy-extras-core" }
+# pinned: another session edits ../sympy-extras, which would rebuild everything;
+# bump `rev` to take its newer commits
+sympy-extras-core = { git = "file:///home/agentcoder/Documenti/workspace/sympy-extras", rev = "b6fce95" }
 omnimatch = { path = "../omnimatch/rust" }
 rubi-core = { path = "crates/rubi-core" }
 rubi-rules = { path = "crates/rubi-rules" }

@@ -3,6 +3,8 @@
 #![allow(unused, nonstandard_style, clippy::all)]
 pub(crate) use rubi_rules_base::prelude;
 
+#[path = "../../rubi-rules/src/rules/r_4_trig_functions/r_4_7_miscellaneous/r_4_7_2.rs"]
+pub mod r_4_7_2;
 #[path = "../../rubi-rules/src/rules/r_4_trig_functions/r_4_7_miscellaneous/r_4_7_3.rs"]
 pub mod r_4_7_3;
 #[path = "../../rubi-rules/src/rules/r_4_trig_functions/r_4_7_miscellaneous/r_4_7_4.rs"]
@@ -11,5 +13,3 @@ pub mod r_4_7_4;
 pub mod r_4_7_5;
 #[path = "../../rubi-rules/src/rules/r_4_trig_functions/r_4_7_miscellaneous/r_4_7_6.rs"]
 pub mod r_4_7_6;
-#[path = "../../rubi-rules/src/rules/r_4_trig_functions/r_4_7_miscellaneous/r_4_7_7.rs"]
-pub mod r_4_7_7;
