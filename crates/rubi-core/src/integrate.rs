@@ -106,6 +106,9 @@ struct State {
     memo: HashMap<Basic, Basic>,
     trace: Option<Vec<Step>>,
     backtrack: bool,
+    /// Cycles cut so far: a result computed while none was cut does not
+    /// depend on the path, so it is memoized even when not clean.
+    cycles: usize,
 }
 
 thread_local! {
@@ -180,6 +183,7 @@ pub fn rubi_integrate_with(f: &Basic, x: &Basic, options: Options) -> R<(Basic, 
         memo: HashMap::new(),
         trace: if options.trace { Some(Vec::new()) } else { None },
         backtrack: options.backtrack,
+        cycles: 0,
     };
     STATE.with(|s| s.borrow_mut().push(state));
     let mut outcome: Option<R<Basic>> = None;
@@ -233,6 +237,7 @@ pub fn int(f: &Basic, x: &Basic) -> R<Basic> {
         return Ok(done);
     }
     if with_state(|s| s.path.contains(f)) {
+        with_state(|s| s.cycles += 1);
         return Err(RubiError::Cycle);
     }
     let over = with_state(|s| {
@@ -262,6 +267,7 @@ pub fn int(f: &Basic, x: &Basic) -> R<Basic> {
         return Ok(sympy_extras_core::core::add::add(&terms)?);
     }
 
+    let cycles_before = with_state(|s| s.cycles);
     with_state(|s| s.path.push(f.clone()));
     let result = reduce(f, x);
     with_state(|s| s.path.pop());
@@ -275,7 +281,9 @@ pub fn int(f: &Basic, x: &Basic) -> R<Basic> {
             result = split;
         }
     }
-    if is_clean(&result) {
+    // an unclean result is memoized too when no cycle was cut while
+    // computing it (backtracking would otherwise recompute it on every path)
+    if is_clean(&result) || with_state(|s| s.cycles == cycles_before) {
         with_state(|s| s.memo.insert(f.clone(), result.clone()));
     }
     Ok(result)
