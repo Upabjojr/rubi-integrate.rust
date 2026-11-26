@@ -131,3 +131,40 @@ fn normal_forms() {
     // SimplifyIntegrand keeps a simpler form
     same(&simplify_integrand(&[p("(x**2 - 1)/(x - 1)"), x]).unwrap(), "x + 1");
 }
+
+/// `DeactivateTrig` = `UnifyInertTrigFunction[FixInertTrigFunction[...]]`:
+/// the inert forms Rubi's rules are written for (the results print the inert
+/// functions, e.g. `tan(x - pi/2)`, which active functions would evaluate).
+#[test]
+fn deactivate_fix_and_unify_inert_trig() {
+    let x = p("x");
+    let d = |s: &str| sstr(&deactivate_trig(&[p(s), x.clone()]).unwrap());
+    // Fix: tan^m (a + b cos)^n -> cot^-m (...); Unify 1.1.3: (g cot)^p (a + b cos)^m
+    assert_eq!(d("tan(x)**2/(a*cos(x) + a)"), "1/((-a*sin(x - pi/2) + a)*tan(x - pi/2)**2)");
+    // Unify 1.1.1 and 1.1.2
+    assert_eq!(d("(a + b*cos(x))**3"), "(a + b*sin(x + pi/2))**3");
+    assert_eq!(d("sin(x)**2*(a + b*cos(x))**3"), "(a - b*sin(x - pi/2))**3*cos(x - pi/2)**2");
+    // Unify 3.1.4: (g tan)^p (a + b sec)^m
+    assert_eq!(d("tan(c + d*x)**4/(a*sec(c + d*x) + a)"), "cot(c + d*x + pi/2)**4/(a*csc(c + d*x + pi/2) + a)");
+    // Unify 2.1.1
+    assert_eq!(d("(a + b*cot(x))**2"), "(a - b*tan(x + pi/2))**2");
+    // Fix: u*cos[v]^n*w with w a power of a tan sum -> sec[v]^-n*u*w
+    assert_eq!(d("cos(c + d*x)/(I*a*tan(c + d*x) + a)"), "1/((I*a*tan(c + d*x) + a)*sec(c + d*x))");
+    // Fix: csc[v]^n*w with w a power of a sin binomial or trinomial -> sin[v]^-n*w
+    assert_eq!(d("csc(c + d*x)/(a*sin(c + d*x) + a)"), "1/((a*sin(c + d*x) + a)*sin(c + d*x))");
+    assert_eq!(d("csc(x)**3/(a + b*sin(x) + c*sin(x)**2)"), "1/((a + b*sin(x) + c*sin(x)**2)*sin(x)**3)");
+    // Fix: cot[v]^m (a + b (c sin[w])^p)^n -> tan[v]^-m (...)
+    assert_eq!(d("cot(x)**3*sqrt(a + b*sin(x))"), "sqrt(a + b*sin(x))/tan(x)**3");
+    // Fix: sec[v]^m sec[w]^n -> cos[v]^-m cos[w]^-n
+    assert_eq!(d("sec(2*x)**2*sec(x)**3"), "1/(cos(x)**3*cos(2*x)**2)");
+    // Fix: tan[v]^m (a sin[v] + b cos[v])^n -> sin[v]^m cos[v]^-m (...)
+    assert_eq!(d("tan(x)/(a*sin(x) + b*cos(x))"), "sin(x)/((a*sin(x) + b*cos(x))*cos(x))");
+    // Fix then Unify 1.2.1: sec (a + b cos)^n -> cos^-1 (...) -> sin(x + pi/2)^-1 (...)
+    assert_eq!(d("sec(x)*sqrt(a + b*cos(x))"), "sqrt(a + b*sin(x + pi/2))/sin(x + pi/2)");
+    // no clause: left alone
+    assert_eq!(d("cos(x)*sin(x)"), "cos(x)*sin(x)");
+    // DeactivateTrig[(c + d x)^m (a + b trig)^n]: the trig function alone
+    assert_eq!(d("x**2*(a + b*cos(c + d*x))**2"), "x**2*(a + b*sin(c + d*x + pi/2))**2");
+    // free factors pulled out
+    assert_eq!(d("3*a*cos(x)**5"), "3*a*sin(x + pi/2)**5");
+}

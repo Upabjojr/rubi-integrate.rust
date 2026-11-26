@@ -161,9 +161,19 @@ pub fn match_q(
     cond: impl Fn(&crate::rule::Binds) -> R<bool>,
 ) -> R<Basic> {
     let Ok(subject) = crate::expr::to_expr(u) else { return Ok(fls()) };
-    let pattern = omnimatch::Pattern::new(pattern());
-    let mut found = false;
-    let _ = omnimatch::for_each_match(&subject, &pattern, &mut |subst| {
+    Ok(boolean(first_match(&subject, pattern(), cond).is_some()))
+}
+
+/// The bindings of the first match of `pattern` against `subject` that
+/// satisfies `cond` (a condition that fails with an error is false).
+pub fn first_match(
+    subject: &omnimatch::Expr,
+    pattern: omnimatch::Expr,
+    cond: impl Fn(&crate::rule::Binds) -> R<bool>,
+) -> Option<crate::rule::Binds> {
+    let pattern = omnimatch::Pattern::new(pattern);
+    let mut found = None;
+    let _ = omnimatch::for_each_match(subject, &pattern, &mut |subst| {
         let mut binds = crate::rule::Binds::default();
         for (name, value) in subst.iter() {
             match crate::expr::from_replacement(value) {
@@ -174,13 +184,13 @@ pub fn match_q(
             }
         }
         if cond(&binds).unwrap_or(false) {
-            found = true;
+            found = Some(binds);
             std::ops::ControlFlow::Break(())
         } else {
             std::ops::ControlFlow::Continue(())
         }
     });
-    Ok(boolean(found))
+    found
 }
 
 /// `Sum[f[k], {k, lo, hi}]` over integer bounds.

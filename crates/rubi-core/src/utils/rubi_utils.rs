@@ -546,44 +546,910 @@ fn reduce_inert_trig(func: &str, v: Basic) -> Basic {
 
 /// `DeactivateTrig[u, x]`: the trig functions of linear arguments made inert
 /// (`sin`, ...), the hyperbolic ones as circular ones of `I` times their
-/// argument (`Sinh[v]` is `-I sin[I v]`, ...). Rubi's `FixInertTrigFunction`
-/// and `UnifyInertTrigFunction` normalizations are not ported yet.
+/// argument (`Sinh[v]` is `-I sin[I v]`, ...), normalized by
+/// `FixInertTrigFunction` and `UnifyInertTrigFunction` into the forms the
+/// inert trig rules are for.
 pub fn deactivate_trig(a: &[Basic]) -> R<Basic> {
-    unify_inert_trig(&deactivate(&a[0], &a[1])?)
+    let (u, x) = (&a[0], &a[1]);
+    if let Some(r) = deactivate_trig_of_binomial(u, x)? {
+        return Ok(r);
+    }
+    let fixed = fix_inert_trig_function(&[deactivate(u, x)?, x.clone()])?;
+    unify_inert_trig_function(&[fixed, x.clone()])
 }
 
-fn has_inert(u: &Basic, name: &str) -> bool {
-    crate::expr::undefined_name(u) == Some(name) || u.args().iter().any(|v| has_inert(v, name))
+/// `DeactivateTrig[(c+d x)^m (a+b trig[e+f x])^n, x]`: only the trig
+/// function deactivated (and normalized on its own).
+fn deactivate_trig_of_binomial(u: &Basic, x: &Basic) -> R<Option<Basic>> {
+    use crate::rule::pat::{lit, opt, plus, power, times, wild_head};
+    let pint = crate::rule::pat::int;
+    let Ok(subject) = crate::expr::to_expr(u) else { return Ok(None) };
+    let xp = || lit(x.clone());
+    let pattern = times(vec![
+        power(plus(vec![opt("c", pint(0)), times(vec![opt("d", pint(1)), xp()])]), opt("m", pint(1))),
+        power(
+            plus(vec![
+                opt("a", pint(0)),
+                times(vec![opt("b", pint(1)), wild_head("trig", vec![plus(vec![opt("e", pint(0)), times(vec![opt("f", pint(1)), xp()])])])]),
+            ]),
+            opt("n", pint(1)),
+        ),
+    ]);
+    let Some(b) = first_match(&subject, pattern, |b| {
+        for v in ["a", "b", "c", "d", "e", "f", "m", "n"] {
+            if !is_free(&b.get(v)?, x) {
+                return Ok(false);
+            }
+        }
+        let name = head_symbol_name(&b.get("trig")?);
+        Ok(crate::expr::named_function(&name).is_some_and(|f| {
+            TRIG_AND_HYPERBOLIC.contains(&f)
+        }))
+    }) else {
+        return Ok(None);
+    };
+    let g = |n: &str| b.get(n);
+    let name = head_symbol_name(&g("trig")?);
+    let arg = add(&[g("e")?, mul(&[g("f")?, x.clone()])?])?;
+    let trig = crate::expr::build(&name, vec![arg])?;
+    let inner = deactivate_trig(&[trig, x.clone()])?;
+    let lin = add(&[g("c")?, mul(&[g("d")?, x.clone()])?])?;
+    let bin = add(&[g("a")?, mul(&[g("b")?, inner])?])?;
+    Ok(Some(mul(&[pow(&lin, &g("m")?)?, pow(&bin, &g("n")?)?])?))
 }
 
-/// The core of Rubi's `UnifyInertTrigFunction`: an integrand in the
-/// co-functions only is written in the functions the inert rules are for,
-/// `cos[v]` as `sin[v + Pi/2]`, `sec[v]` as `csc[v + Pi/2]`, `cot[v]` as
-/// `-tan[v + Pi/2]` (Rubi's 75 special cases are not ported yet).
-pub fn unify_inert_trig(u: &Basic) -> R<Basic> {
-    let mut u = u.clone();
-    for (co, to, sign) in [("cos", "sin", 1), ("sec", "csc", 1), ("cot", "tan", -1)] {
-        if has_inert(&u, co) && !has_inert(&u, to) {
-            u = shift_inert(&u, co, to, sign)?;
+const TRIG_AND_HYPERBOLIC: &[Function] = &[
+    Function::Sin,
+    Function::Cos,
+    Function::Tan,
+    Function::Cot,
+    Function::Sec,
+    Function::Csc,
+    Function::Sinh,
+    Function::Cosh,
+    Function::Tanh,
+    Function::Coth,
+    Function::Sech,
+    Function::Csch,
+];
+
+/// The name of a head bound by a wildcard head (carried as a symbol).
+fn head_symbol_name(h: &Basic) -> String {
+    match h.head() {
+        Head::Symbol(s) => s.name.to_string(),
+        _ => String::new(),
+    }
+}
+
+/// The inert trig function `name` of `v`.
+fn inert(name: &str, v: Basic) -> Basic {
+    crate::expr::apply_undefined(name, vec![v])
+}
+
+/// The inert trig heads occurring in `u`.
+fn inert_heads(u: &Basic, found: &mut Vec<&'static str>) {
+    if let Some(name) = crate::expr::undefined_name(u) {
+        if let Some((n, _)) = INERT_TRIG.iter().find(|(n, _)| *n == name) {
+            if !found.contains(n) {
+                found.push(n);
+            }
         }
     }
-    Ok(u)
+    for v in u.args() {
+        inert_heads(v, found);
+    }
 }
 
-fn shift_inert(u: &Basic, co: &str, to: &str, sign: i64) -> R<Basic> {
-    if u.args().is_empty() {
-        return Ok(u.clone());
+/// `InertReciprocalQ[f, g] || InertReciprocalQ[g, f]`.
+fn inert_reciprocals(f: &str, g: &str) -> bool {
+    let pair = |f: &str, g: &str| matches!((f, g), ("sin", "csc") | ("cos", "sec") | ("tan", "cot"));
+    pair(f, g) || pair(g, f)
+}
+
+/// The bindings of a clause, read by its condition and right-hand side.
+struct Bound<'a> {
+    b: &'a crate::rule::Binds,
+    x: &'a Basic,
+}
+
+impl Bound<'_> {
+    fn g(&self, name: &str) -> R<Basic> {
+        self.b.get(name)
     }
-    let args: Vec<Basic> = u.args().iter().map(|v| shift_inert(v, co, to, sign)).collect::<R<_>>()?;
-    match crate::expr::undefined_name(u) {
-        Some(n) if n == co => {
-            let v = add(&[args[0].clone(), div(&Basic::pi(), &Basic::int(2))?])?;
-            Ok(mul(&[Basic::int(sign), crate::expr::apply_undefined(to, vec![v])])?)
+
+    /// `FreeQ[{vars}, x]`.
+    fn free(&self, vars: &[&str]) -> R<bool> {
+        for v in vars {
+            if !is_free(&self.g(v)?, self.x) {
+                return Ok(false);
+            }
         }
-        Some(n) => Ok(crate::expr::apply_undefined(n, args)),
-        None if args.as_slice() == u.args() => Ok(u.clone()),
-        None => Ok(sympy_extras_core::core::function::rebuild_evaluated(u, args)?),
+        Ok(true)
     }
+
+    fn integer(&self, name: &str) -> R<bool> {
+        Ok(is_integer(&self.g(name)?))
+    }
+
+    fn eq(&self, name: &str, value: i64) -> R<bool> {
+        Ok(truth(&eq_q(&[self.g(name)?, Basic::int(value)])?))
+    }
+
+    /// `e + s*Pi/2 + f*x`: the argument `e + f*x` shifted by a quarter period
+    /// (`s` is 1 or -1).
+    fn shifted(&self, s: i64) -> R<Basic> {
+        let quarter = div(&Basic::pi(), &Basic::int(2 * s))?;
+        Ok(add(&[self.g("e")?, quarter, mul(&[self.g("f")?, self.x.clone()])?])?)
+    }
+
+    /// The inert `func` of the shifted argument.
+    fn t(&self, func: &str, s: i64) -> R<Basic> {
+        Ok(inert(func, self.shifted(s)?))
+    }
+
+    /// The inert `func` of the variable bound to `v`.
+    fn at(&self, func: &str, v: &str) -> R<Basic> {
+        Ok(inert(func, self.g(v)?))
+    }
+}
+
+fn pw(b: Basic, e: Basic) -> R<Basic> {
+    Ok(pow(&b, &e)?)
+}
+
+fn times_of(factors: &[Basic]) -> R<Basic> {
+    Ok(mul(factors)?)
+}
+
+fn plus_of(terms: &[Basic]) -> R<Basic> {
+    Ok(add(terms)?)
+}
+
+/// The clauses of `FixInertTrigFunction` or `UnifyInertTrigFunction` tried
+/// against one subject, in Rubi's order.
+struct Clauses<'a> {
+    x: &'a Basic,
+    subject: omnimatch::Expr,
+    heads: Vec<&'static str>,
+}
+
+impl<'a> Clauses<'a> {
+    fn new(u: &Basic, x: &'a Basic) -> Option<Self> {
+        let subject = crate::expr::to_expr(u).ok()?;
+        let mut heads = Vec::new();
+        inert_heads(u, &mut heads);
+        Some(Clauses { x, subject, heads })
+    }
+
+    fn has(&self, names: &[&str]) -> bool {
+        names.iter().all(|n| self.heads.contains(n))
+    }
+
+    /// The right-hand side of the clause `pattern /; cond :> rhs`, if it
+    /// applies (`needs`: the inert heads the pattern contains, a cheap
+    /// filter).
+    fn apply(
+        &self,
+        needs: &[&str],
+        pattern: impl FnOnce() -> omnimatch::Expr,
+        cond: impl Fn(&Bound) -> R<bool>,
+        rhs: impl FnOnce(&Bound) -> R<Basic>,
+    ) -> R<Option<Basic>> {
+        if !self.has(needs) {
+            return Ok(None);
+        }
+        let x = self.x;
+        let Some(b) = first_match(&self.subject, pattern(), |b| cond(&Bound { b, x })) else {
+            return Ok(None);
+        };
+        rhs(&Bound { b: &b, x }).map(Some)
+    }
+
+    // ── pattern pieces ─────────────────────────────────────────────────────
+
+    /// `func[e_. + f_.*x]`.
+    fn trig(&self, func: &str) -> omnimatch::Expr {
+        use crate::rule::pat::{call, lit, opt, plus, times};
+        let pint = crate::rule::pat::int;
+        call(func, vec![plus(vec![opt("e", pint(0)), times(vec![opt("f", pint(1)), lit(self.x.clone())])])])
+    }
+
+    /// `(c_.*func[e_. + f_.*x])^m_.`.
+    fn scaled(&self, c: &str, func: &str, m: &str) -> omnimatch::Expr {
+        pw_(times_(vec![o1(c), self.trig(func)]), o1(m))
+    }
+
+    /// `(a_. + b_.*func[e_. + f_.*x])^m_.` (`a_ + ...` when `plain`).
+    fn linear(&self, a: &str, b: &str, func: &str, m: &str, plain: bool) -> omnimatch::Expr {
+        let a = if plain { crate::rule::pat::dot(a) } else { o0(a) };
+        pw_(plus_(vec![a, times_(vec![o1(b), self.trig(func)])]), o1(m))
+    }
+
+    /// `A_. + B_.*func[e_. + f_.*x] + C_.*func[e_. + f_.*x]^2` (without the
+    /// linear term when `b` is `None`).
+    fn quadratic(&self, func: &str, b: Option<&str>) -> omnimatch::Expr {
+        let mut terms = vec![o0("A")];
+        if let Some(b) = b {
+            terms.push(times_(vec![o1(b), self.trig(func)]));
+        }
+        terms.push(times_(vec![o1("C"), pw_(self.trig(func), crate::rule::pat::int(2))]));
+        plus_(terms)
+    }
+
+    /// `(a_. + b_.*(c_.*func[e_. + f_.*x])^n_)^p` (`p_.` when `p_optional`).
+    fn binomial(&self, func: &str, p_optional: bool) -> omnimatch::Expr {
+        use crate::rule::pat::dot;
+        let inner = pw_(times_(vec![o1("c"), self.trig(func)]), dot("n"));
+        let p = if p_optional { o1("p") } else { dot("p") };
+        pw_(plus_(vec![o0("a"), times_(vec![o1("b"), inner])]), p)
+    }
+}
+
+fn o0(name: &str) -> omnimatch::Expr {
+    crate::rule::pat::opt(name, crate::rule::pat::int(0))
+}
+
+fn o1(name: &str) -> omnimatch::Expr {
+    crate::rule::pat::opt(name, crate::rule::pat::int(1))
+}
+
+fn pw_(b: omnimatch::Expr, e: omnimatch::Expr) -> omnimatch::Expr {
+    crate::rule::pat::power(b, e)
+}
+
+fn times_(f: Vec<omnimatch::Expr>) -> omnimatch::Expr {
+    crate::rule::pat::times(f)
+}
+
+fn plus_(t: Vec<omnimatch::Expr>) -> omnimatch::Expr {
+    crate::rule::pat::plus(t)
+}
+
+/// `func[v_]` for a plain variable `v`.
+fn trig_of(func: &str, v: &str) -> omnimatch::Expr {
+    crate::rule::pat::call(func, vec![crate::rule::pat::dot(v)])
+}
+
+/// `a*F[u, x]` for the factors `a` of `u` free of `x` (Rubi's first clause
+/// of `FixInertTrigFunction` and `UnifyInertTrigFunction`,
+/// `F[a_*u_, x_] := a*F[u, x] /; FreeQ[a, x]`).
+fn free_factors_out(u: &Basic, x: &Basic, f: fn(&[Basic]) -> R<Basic>) -> R<Option<Basic>> {
+    if !u.is_mul() {
+        return Ok(None);
+    }
+    let (free, rest): (Vec<Basic>, Vec<Basic>) = u.args().iter().cloned().partition(|v| is_free(v, x));
+    if free.is_empty() || rest.is_empty() {
+        return Ok(None);
+    }
+    let inner = f(&[mul(&rest)?, x.clone()])?;
+    Ok(Some(mul(&[mul(&free)?, inner])?))
+}
+
+/// `PowerOfInertTrigSumQ[u, func, x]`.
+fn power_of_inert_trig_sum(u: &Basic, func: &str, x: &Basic) -> R<bool> {
+    let Ok(subject) = crate::expr::to_expr(u) else { return Ok(false) };
+    let f = || trig_of(func, "w");
+    let first = pw_(plus_(vec![o0("a"), times_(vec![o1("b"), pw_(times_(vec![o1("c"), f()]), o1("n"))])]), o1("p"));
+    let found = first_match(&subject, first, |b| {
+        let bd = Bound { b, x };
+        if !bd.free(&["a", "b", "c", "n", "p"])? {
+            return Ok(false);
+        }
+        Ok(!(bd.eq("a", 0)? && (bd.integer("p")? || bd.eq("n", 1)?)))
+    });
+    if found.is_some() {
+        return Ok(true);
+    }
+    let second = pw_(
+        plus_(vec![
+            o0("a"),
+            times_(vec![o1("b"), pw_(times_(vec![o1("d"), f()]), o1("p"))]),
+            times_(vec![crate::rule::pat::dot("c"), pw_(times_(vec![o1("d"), f()]), o1("q"))]),
+        ]),
+        o1("n"),
+    );
+    Ok(first_match(&subject, second, |b| Bound { b, x }.free(&["a", "b", "c", "d", "n", "p", "q"])).is_some())
+}
+
+macro_rules! try_clause {
+    ($e:expr) => {
+        if let Some(r) = $e? {
+            return Ok(r);
+        }
+    };
+}
+
+/// Rubi's `FixInertTrigFunction[u, x]`: a product of inert trig functions of
+/// one argument rewritten in the functions of the binomial (or trinomial)
+/// factor, e.g. `cot[v]^m (a + b sin[w])^n` as `tan[v]^-m (a + b sin[w])^n`.
+/// All 61 clauses (two of them duplicates).
+pub fn fix_inert_trig_function(a: &[Basic]) -> R<Basic> {
+    use crate::rule::pat::{dot, plus, times, wild_head};
+    let (u, x) = (&a[0], &a[1]);
+    try_clause!(free_factors_out(u, x, fix_inert_trig_function));
+    let Some(cl) = Clauses::new(u, x) else { return Ok(u.clone()) };
+    let fix = |e: Basic| fix_inert_trig_function(&[e, x.clone()]);
+
+    // u.*(a*(b + v))^n -> u*(a*b + a*v)^n
+    try_clause!(cl.apply(
+        &[],
+        || times(vec![o1("u"), pw_(times(vec![dot("a"), plus(vec![dot("b"), dot("v")])]), dot("n"))]),
+        |b| Ok(b.free(&["a", "b", "n"])? && !b.free(&["v"])?),
+        |b| {
+            let (aa, bb) = (b.g("a")?, b.g("b")?);
+            let sum = plus_of(&[times_of(&[aa.clone(), bb])?, times_of(&[aa, b.g("v")?])?])?;
+            fix(times_of(&[b.g("u")?, pw(sum, b.g("n")?)?])?)
+        },
+    ));
+
+    // f[v]^m*(c*g[w])^n -> h[v]^-m*(c*g[w])^n
+    const POWER_PAIRS: &[(&str, &str, &str)] = &[
+        ("csc", "sin", "sin"),
+        ("sec", "cos", "cos"),
+        ("cot", "tan", "tan"),
+        ("tan", "cot", "cot"),
+        ("cos", "sec", "sec"),
+        ("sin", "csc", "csc"),
+        ("sec", "sin", "cos"),
+        ("csc", "cos", "sin"),
+        ("cos", "tan", "sec"),
+        ("sin", "cot", "csc"),
+        ("sin", "sec", "csc"),
+        ("cos", "csc", "sec"),
+        ("cot", "sin", "tan"),
+        ("tan", "cos", "cot"),
+        ("csc", "tan", "sin"),
+        ("sec", "cot", "cos"),
+        ("cot", "sec", "tan"),
+        ("tan", "csc", "cot"),
+    ];
+    for &(f, g, h) in POWER_PAIRS {
+        try_clause!(cl.apply(
+            &[f, g],
+            || times(vec![pw_(trig_of(f, "v"), o1("m")), pw_(times(vec![o1("c"), trig_of(g, "w")]), o1("n"))]),
+            |b| Ok(b.free(&["c", "n"])? && b.integer("m")?),
+            |b| {
+                let m = times_of(&[Basic::int(-1), b.g("m")?])?;
+                times_of(&[pw(b.at(h, "v")?, m)?, pw(times_of(&[b.g("c")?, b.at(g, "w")?])?, b.g("n")?)?])
+            },
+        ));
+    }
+
+    // sec[v]^m*sec[w]^n -> cos[v]^-m*cos[w]^-n (csc likewise)
+    for (f, h) in [("sec", "cos"), ("csc", "sin")] {
+        try_clause!(cl.apply(
+            &[f],
+            || times(vec![pw_(trig_of(f, "v"), o1("m")), pw_(trig_of(f, "w"), o1("n"))]),
+            |b| Ok(b.integer("m")? && b.integer("n")?),
+            |b| {
+                let neg = |n: &str| times_of(&[Basic::int(-1), b.g(n)?]);
+                times_of(&[pw(b.at(h, "v")?, neg("m")?)?, pw(b.at(h, "w")?, neg("n")?)?])
+            },
+        ));
+    }
+
+    // u*tan[v]^m*(a + b*sin[w])^n -> sin[v]^m/cos[v]^m*Fix[u*(a + b*sin[w])^n], ...
+    for (f, num, den, g) in [("tan", "sin", "cos", "sin"), ("cot", "cos", "sin", "sin"), ("tan", "sin", "cos", "cos"), ("cot", "cos", "sin", "cos")] {
+        try_clause!(cl.apply(
+            &[f, g],
+            || {
+                times(vec![
+                    dot("u"),
+                    pw_(trig_of(f, "v"), o1("m")),
+                    pw_(plus(vec![dot("a"), times(vec![o1("b"), trig_of(g, "w")])]), o1("n")),
+                ])
+            },
+            |b| Ok(b.free(&["a", "b", "n"])? && b.integer("m")?),
+            |b| {
+                let m = b.g("m")?;
+                let ratio = times_of(&[pw(b.at(num, "v")?, m.clone())?, pw(b.at(den, "v")?, times_of(&[Basic::int(-1), m])?)?])?;
+                let bin = pw(plus_of(&[b.g("a")?, times_of(&[b.g("b")?, b.at(g, "w")?])?])?, b.g("n")?)?;
+                times_of(&[ratio, fix(times_of(&[b.g("u")?, bin])?)?])
+            },
+        ));
+    }
+
+    // cot[v]^m*(a + b*(c*sin[w])^p)^n -> tan[v]^-m*(...)^n; tan with cos likewise
+    for (f, h, g) in [("cot", "tan", "sin"), ("tan", "cot", "cos")] {
+        try_clause!(cl.apply(
+            &[f, g],
+            || {
+                let inner = pw_(times(vec![o1("c"), trig_of(g, "w")]), o1("p"));
+                times(vec![pw_(trig_of(f, "v"), o1("m")), pw_(plus(vec![o0("a"), times(vec![o1("b"), inner])]), o1("n"))])
+            },
+            |b| Ok(b.free(&["a", "b", "c", "n", "p"])? && b.integer("m")?),
+            |b| {
+                let inner = pw(times_of(&[b.g("c")?, b.at(g, "w")?])?, b.g("p")?)?;
+                let bin = pw(plus_of(&[b.g("a")?, times_of(&[b.g("b")?, inner])?])?, b.g("n")?)?;
+                times_of(&[pw(b.at(h, "v")?, times_of(&[Basic::int(-1), b.g("m")?])?)?, bin])
+            },
+        ));
+    }
+
+    // u*(c*f[v]^n)^p*w -> (c*f[v]^n)^p*Fix[u*w] /; PowerOfInertTrigSumQ[w, f, x]
+    for f in ["sin", "cos", "tan", "cot", "sec", "csc"] {
+        try_clause!(cl.apply(
+            &[f],
+            || times(vec![o1("u"), pw_(times(vec![o1("c"), pw_(trig_of(f, "v"), o1("n"))]), o1("p")), dot("w")]),
+            |b| Ok(b.free(&["c", "p"])? && power_of_inert_trig_sum(&b.g("w")?, f, x)?),
+            |b| {
+                let power = pw(times_of(&[b.g("c")?, pw(b.at(f, "v")?, b.g("n")?)?])?, b.g("p")?)?;
+                times_of(&[power, fix(times_of(&[b.g("u")?, b.g("w")?])?)?])
+            },
+        ));
+    }
+
+    // u*f[v]^n*w -> h[v]^-n*Fix[u*w] /; PowerOfInertTrigSumQ[w, g, x] && IntegerQ[n]
+    // (Rubi has two of these clauses twice: cos with tan, sin with cot)
+    const SINGLE: &[(&str, &str, &str)] = &[
+        ("sec", "cos", "cos"),
+        ("csc", "sin", "sin"),
+        ("sec", "cos", "sin"),
+        ("csc", "sin", "cos"),
+        ("cot", "tan", "tan"),
+        ("cos", "sec", "tan"),
+        ("csc", "sin", "tan"),
+        ("tan", "cot", "cot"),
+        ("sin", "csc", "cot"),
+        ("sec", "cos", "cot"),
+        ("cos", "sec", "sec"),
+        ("cot", "tan", "sec"),
+        ("csc", "sin", "sec"),
+        ("sin", "csc", "csc"),
+        ("tan", "cot", "csc"),
+        ("sec", "cos", "csc"),
+    ];
+    for &(f, h, g) in SINGLE {
+        try_clause!(cl.apply(
+            &[f, g],
+            || times(vec![o1("u"), pw_(trig_of(f, "v"), o1("n")), dot("w")]),
+            |b| Ok(power_of_inert_trig_sum(&b.g("w")?, g, x)? && b.integer("n")?),
+            |b| {
+                let power = pw(b.at(h, "v")?, times_of(&[Basic::int(-1), b.g("n")?])?)?;
+                times_of(&[power, fix(times_of(&[b.g("u")?, b.g("w")?])?)?])
+            },
+        ));
+    }
+
+    // u*tan[v]^m*(a*sin[v] + b*cos[v])^n -> sin[v]^m*cos[v]^-m*Fix[u*(...)^n], ...
+    for (f, num, den) in [("tan", Some("sin"), "cos"), ("cot", Some("cos"), "sin"), ("sec", None, "cos"), ("csc", None, "sin")] {
+        try_clause!(cl.apply(
+            &[f, "sin", "cos"],
+            || {
+                let sum = plus(vec![times(vec![o1("a"), trig_of("sin", "v")]), times(vec![o1("b"), trig_of("cos", "v")])]);
+                times(vec![o1("u"), pw_(trig_of(f, "v"), o1("m")), pw_(sum, o1("n"))])
+            },
+            |b| Ok(b.free(&["a", "b", "n"])? && b.integer("m")?),
+            |b| {
+                let m = b.g("m")?;
+                let mut factors = vec![pw(b.at(den, "v")?, times_of(&[Basic::int(-1), m.clone()])?)?];
+                if let Some(num) = num {
+                    factors.push(pw(b.at(num, "v")?, m)?);
+                }
+                let sum = plus_of(&[times_of(&[b.g("a")?, b.at("sin", "v")?])?, times_of(&[b.g("b")?, b.at("cos", "v")?])?])?;
+                factors.push(fix(times_of(&[b.g("u")?, pw(sum, b.g("n")?)?])?)?);
+                times_of(&factors)
+            },
+        ));
+    }
+
+    // f[v]^m*(A + B*g[v] + C*g[v]^2)*(a + b*g[v])^n -> g[v]^-m*(...) for
+    // reciprocal f and g (the binomial factor optional, the linear term too)
+    let reciprocal_heads = |b: &Bound| -> R<bool> {
+        Ok(inert_reciprocals(&head_symbol_name(&b.g("f")?), &head_symbol_name(&b.g("g")?)) && b.integer("m")?)
+    };
+    let g_of = || wild_head("g", vec![dot("v")]);
+    for (linear_term, binomial) in [(true, false), (false, false), (true, true), (false, true)] {
+        try_clause!(cl.apply(
+            &[],
+            || {
+                let mut terms = vec![o0("A")];
+                if linear_term {
+                    terms.push(times(vec![o1("B"), g_of()]));
+                }
+                terms.push(times(vec![o1("C"), pw_(g_of(), crate::rule::pat::int(2))]));
+                let mut factors = vec![pw_(wild_head("f", vec![dot("v")]), o1("m")), plus(terms)];
+                if binomial {
+                    factors.push(pw_(plus(vec![o0("a"), times(vec![o1("b"), g_of()])]), o1("n")));
+                }
+                times(factors)
+            },
+            |b| {
+                let mut free = vec!["A", "C"];
+                if linear_term {
+                    free.push("B");
+                }
+                if binomial {
+                    free.extend(["a", "b", "n"]);
+                }
+                Ok(b.free(&free)? && reciprocal_heads(b)?)
+            },
+            |b| {
+                let g = head_symbol_name(&b.g("g")?);
+                let gv = b.at(&g, "v")?;
+                let mut terms = vec![b.g("A")?, times_of(&[b.g("C")?, pw(gv.clone(), Basic::int(2))?])?];
+                if linear_term {
+                    terms.push(times_of(&[b.g("B")?, gv.clone()])?);
+                }
+                let mut factors = vec![pw(gv.clone(), times_of(&[Basic::int(-1), b.g("m")?])?)?, plus_of(&terms)?];
+                if binomial {
+                    factors.push(pw(plus_of(&[b.g("a")?, times_of(&[b.g("b")?, gv])?])?, b.g("n")?)?);
+                }
+                times_of(&factors)
+            },
+        ));
+    }
+
+    Ok(u.clone())
+}
+
+/// Rubi's `UnifyInertTrigFunction[u, x]`: a product of inert trig functions
+/// of `e + f*x` in the co-functions (`cos`, `cot`, `sec`) rewritten in the
+/// functions the inert trig rules are for (`sin`, `tan`, `csc`) by shifting
+/// the argument a quarter period, e.g. `(a + b*cos[e + f*x])^n` as
+/// `(a + b*sin[e + Pi/2 + f*x])^n`. All 75 clauses.
+pub fn unify_inert_trig_function(a: &[Basic]) -> R<Basic> {
+    let (u, x) = (&a[0], &a[1]);
+    try_clause!(free_factors_out(u, x, unify_inert_trig_function));
+    let Some(cl) = Clauses::new(u, x) else { return Ok(u.clone()) };
+    let t = |p: Vec<omnimatch::Expr>| times_(p);
+    let neg = |v: Basic| times_of(&[Basic::int(-1), v]);
+    // (k*g*trig)^p for the variable bound to `g` and the sign `k`
+    let sc = |b: &Bound, k: i64, g: &str, f: &str, s: i64, p: &str| -> R<Basic> {
+        pw(times_of(&[Basic::int(k), b.g(g)?, b.t(f, s)?])?, b.g(p)?)
+    };
+    // (a + k*b*trig)^m
+    let li = |b: &Bound, a: &str, k: i64, bb: &str, f: &str, s: i64, m: &str| -> R<Basic> {
+        pw(plus_of(&[b.g(a)?, times_of(&[Basic::int(k), b.g(bb)?, b.t(f, s)?])?])?, b.g(m)?)
+    };
+    // A + k*B*trig + C*trig^2 (without B when `with_b` is false)
+    let qu = |b: &Bound, k: i64, f: &str, with_b: bool| -> R<Basic> {
+        let tr = b.t(f, 1)?;
+        let mut terms = vec![b.g("A")?, times_of(&[b.g("C")?, pw(tr.clone(), Basic::int(2))?])?];
+        if with_b {
+            terms.push(times_of(&[Basic::int(k), b.g("B")?, tr])?);
+        }
+        plus_of(&terms)
+    };
+    let fr = |vars: &'static [&'static str]| move |b: &Bound| b.free(vars);
+
+    // ── Cosine to sine ─────────────────────────────────────────────────────
+
+    // 1.0 (a cos)^m (b csc)^n, (a cos)^m (b sec)^n
+    try_clause!(cl.apply(
+        &["cos", "csc"],
+        || t(vec![cl.scaled("a", "cos", "m"), cl.scaled("b", "csc", "n")]),
+        fr(&["a", "b", "e", "f", "m", "n"]),
+        |b| times_of(&[sc(b, 1, "a", "sin", 1, "m")?, sc(b, -1, "b", "sec", 1, "n")?]),
+    ));
+    try_clause!(cl.apply(
+        &["cos", "sec"],
+        || t(vec![cl.scaled("a", "cos", "m"), cl.scaled("b", "sec", "n")]),
+        fr(&["a", "b", "e", "f", "m", "n"]),
+        |b| times_of(&[sc(b, 1, "a", "sin", 1, "m")?, sc(b, 1, "b", "csc", 1, "n")?]),
+    ));
+    // 1.1.1 (a + b cos)^n
+    try_clause!(cl.apply(&["cos"], || cl.linear("a", "b", "cos", "n", false), fr(&["a", "b", "e", "f", "n"]), |b| {
+        li(b, "a", 1, "b", "sin", 1, "n")
+    }));
+    // 1.1.2 (g sin)^p (a + b cos)^m, (g csc)^p (a + b cos)^m
+    for (f, h) in [("sin", "cos"), ("csc", "sec")] {
+        try_clause!(cl.apply(
+            &[f, "cos"],
+            || t(vec![cl.scaled("g", f, "p"), cl.linear("a", "b", "cos", "m", true)]),
+            fr(&["a", "b", "e", "f", "g", "m", "p"]),
+            |b| times_of(&[sc(b, 1, "g", h, -1, "p")?, li(b, "a", -1, "b", "sin", -1, "m")?]),
+        ));
+    }
+    // 1.1.3 (g cot)^p (a + b cos)^m (Rubi's If[True, ...]: the first form)
+    try_clause!(cl.apply(
+        &["cot", "cos"],
+        || t(vec![cl.scaled("g", "cot", "p"), cl.linear("a", "b", "cos", "m", true)]),
+        fr(&["a", "b", "e", "f", "g", "m", "p"]),
+        |b| times_of(&[sc(b, -1, "g", "tan", -1, "p")?, li(b, "a", -1, "b", "sin", -1, "m")?]),
+    ));
+    // 1.1.3 (g tan)^p (a + b cos)^m
+    try_clause!(cl.apply(
+        &["tan", "cos"],
+        || t(vec![cl.scaled("g", "tan", "p"), cl.linear("a", "b", "cos", "m", true)]),
+        fr(&["a", "b", "e", "f", "g", "m", "p"]),
+        |b| times_of(&[sc(b, -1, "g", "cot", 1, "p")?, li(b, "a", 1, "b", "sin", 1, "m")?]),
+    ));
+    // 1.2.1 (a + b cos)^m (c + d cos)^n, (a + b cos)^m (c + d sec)^n
+    for (f, h) in [("cos", "sin"), ("sec", "csc")] {
+        try_clause!(cl.apply(
+            &["cos", f],
+            || t(vec![cl.linear("a", "b", "cos", "m", false), cl.linear("c", "d", f, "n", false)]),
+            fr(&["a", "b", "c", "d", "e", "f", "m", "n"]),
+            |b| times_of(&[li(b, "a", 1, "b", "sin", 1, "m")?, li(b, "c", 1, "d", h, 1, "n")?]),
+        ));
+    }
+    // 1.2.2 (g sin)^p (a + b cos)^m (c + d cos)^n
+    try_clause!(cl.apply(
+        &["sin", "cos"],
+        || t(vec![cl.scaled("g", "sin", "p"), cl.linear("a", "b", "cos", "m", false), cl.linear("c", "d", "cos", "n", false)]),
+        fr(&["a", "b", "c", "d", "e", "f", "g", "m", "n", "p"]),
+        |b| {
+            let p = b.g("p")?;
+            let two_p = times_of(&[Basic::int(2), p.clone()])?;
+            let two_n = times_of(&[Basic::int(2), b.g("n")?])?;
+            if is_integer(&two_p) && truth(&lt_q(&[p, Basic::int(0)])?) && is_integer(&two_n) {
+                times_of(&[sc(b, 1, "g", "cos", -1, "p")?, li(b, "a", -1, "b", "sin", -1, "m")?, li(b, "c", -1, "d", "sin", -1, "n")?])
+            } else {
+                times_of(&[sc(b, -1, "g", "cos", 1, "p")?, li(b, "a", 1, "b", "sin", 1, "m")?, li(b, "c", 1, "d", "sin", 1, "n")?])
+            }
+        },
+    ));
+    // 1.2.2 (g csc)^p (a + b cos)^m (c + d cos)^n
+    try_clause!(cl.apply(
+        &["csc", "cos"],
+        || t(vec![cl.scaled("g", "csc", "p"), cl.linear("a", "b", "cos", "m", false), cl.linear("c", "d", "cos", "n", false)]),
+        fr(&["a", "b", "c", "d", "e", "f", "g", "m", "n", "p"]),
+        |b| times_of(&[sc(b, 1, "g", "sec", -1, "p")?, li(b, "a", -1, "b", "sin", -1, "m")?, li(b, "c", -1, "d", "sin", -1, "n")?]),
+    ));
+    // 1.2.3 (g cos|sec)^p (a + b cos)^m (c + d cos|sec)^n
+    for (g, gh, f, h) in [("cos", "sin", "cos", "sin"), ("cos", "sin", "sec", "csc"), ("sec", "csc", "cos", "sin"), ("sec", "csc", "sec", "csc")] {
+        try_clause!(cl.apply(
+            &[g, "cos", f],
+            || t(vec![cl.scaled("g", g, "p"), cl.linear("a", "b", "cos", "m", false), cl.linear("c", "d", f, "n", false)]),
+            fr(&["a", "b", "c", "d", "e", "f", "g", "m", "n", "p"]),
+            |b| times_of(&[sc(b, 1, "g", gh, 1, "p")?, li(b, "a", 1, "b", "sin", 1, "m")?, li(b, "c", 1, "d", h, 1, "n")?]),
+        ));
+    }
+    // 1.3.1 (a + b cos)^m (c + d cos)^n (A + B cos)
+    try_clause!(cl.apply(
+        &["cos"],
+        || {
+            let ab = plus_(vec![o0("A"), times_(vec![o1("B"), cl.trig("cos")])]);
+            t(vec![cl.linear("a", "b", "cos", "m", false), cl.linear("c", "d", "cos", "n", false), ab])
+        },
+        fr(&["a", "b", "c", "d", "e", "f", "A", "B", "m", "n"]),
+        |b| {
+            let ab = plus_of(&[b.g("A")?, times_of(&[b.g("B")?, b.t("sin", 1)?])?])?;
+            times_of(&[li(b, "a", 1, "b", "sin", 1, "m")?, li(b, "c", 1, "d", "sin", 1, "n")?, ab])
+        },
+    ));
+    // 1.4.1 (a + b cos)^m (A + B cos + C cos^2), (a + b cos)^m (A + C cos^2)
+    for with_b in [true, false] {
+        try_clause!(cl.apply(
+            &["cos"],
+            || t(vec![cl.linear("a", "b", "cos", "m", false), cl.quadratic("cos", with_b.then_some("B"))]),
+            move |b| b.free(if with_b { &["a", "b", "e", "f", "A", "B", "C", "m"] } else { &["a", "b", "e", "f", "A", "C", "m"] }),
+            |b| times_of(&[li(b, "a", 1, "b", "sin", 1, "m")?, qu(b, 1, "sin", with_b)?]),
+        ));
+    }
+    // 1.4.2 (a + b cos)^m (c + d cos)^n (A + B cos + C cos^2), ... (A + C cos^2)
+    for with_b in [true, false] {
+        try_clause!(cl.apply(
+            &["cos"],
+            || {
+                t(vec![
+                    cl.linear("a", "b", "cos", "m", false),
+                    cl.linear("c", "d", "cos", "n", false),
+                    cl.quadratic("cos", with_b.then_some("B")),
+                ])
+            },
+            move |b| {
+                b.free(if with_b { &["a", "b", "c", "d", "e", "f", "A", "B", "C", "m", "n"] } else { &["a", "b", "c", "d", "e", "f", "A", "C", "m", "n"] })
+            },
+            |b| times_of(&[li(b, "a", 1, "b", "sin", 1, "m")?, li(b, "c", 1, "d", "sin", 1, "n")?, qu(b, 1, "sin", with_b)?]),
+        ));
+    }
+
+    // 1.7, 2.7, 3.7: (a + b (c f)^n)^p and (d g)^m (a + b (c f)^n)^p for
+    // f = cos, cot, csc (as sin, -tan, -sec of the shifted argument)
+    let not_a0_int = |b: &Bound, p: &str| -> R<bool> { Ok(!(b.eq("a", 0)? && b.integer(p)?)) };
+    // the binomial of the shifted function
+    let shifted_binomial = |b: &Bound, k: i64, h: &str| -> R<Basic> {
+        let inner = pw(times_of(&[Basic::int(k), b.g("c")?, b.t(h, 1)?])?, b.g("n")?)?;
+        pw(plus_of(&[b.g("a")?, times_of(&[b.g("b")?, inner])?])?, b.g("p")?)
+    };
+    const FACTORS: &[(&str, &str, i64)] =
+        &[("cos", "sin", 1), ("sin", "cos", -1), ("cot", "tan", -1), ("tan", "cot", -1), ("csc", "sec", -1), ("sec", "csc", 1)];
+    let family = |f: &'static str, k: i64, h: &'static str, single_free: &'static [&'static str]| -> R<Option<Basic>> {
+        try_clause!(cl.apply(
+            &[f],
+            || cl.binomial(f, false),
+            |b| Ok(b.free(single_free)? && not_a0_int(b, "p")?),
+            |b| shifted_binomial(b, k, h),
+        )
+        .map(|r| r.map(Some)));
+        for &(g, gh, gk) in FACTORS {
+            try_clause!(cl.apply(
+                &[g, f],
+                || t(vec![cl.scaled("d", g, "m"), cl.binomial(f, true)]),
+                |b| {
+                    if f == "csc" && g == "csc" && b.eq("n", 2)? && b.eq("p", 1)? {
+                        return Ok(false);
+                    }
+                    Ok(b.free(&["a", "b", "c", "d", "e", "f", "m", "n", "p"])? && not_a0_int(b, "p")?)
+                },
+                |b| times_of(&[sc(b, gk, "d", gh, 1, "m")?, shifted_binomial(b, k, h)?]),
+            )
+            .map(|r| r.map(Some)));
+        }
+        Ok(None)
+    };
+    try_clause!(family("cos", 1, "sin", &["a", "b", "e", "f", "n", "p"]));
+    // 1.7 (a + b cos^n)^m (A + B cos^n)
+    try_clause!(cl.apply(
+        &["cos"],
+        || {
+            let cn = || pw_(cl.trig("cos"), crate::rule::pat::dot("n"));
+            t(vec![
+                pw_(plus_(vec![o0("a"), times_(vec![o1("b"), cn()])]), o1("m")),
+                plus_(vec![o0("A"), times_(vec![o1("B"), cn()])]),
+            ])
+        },
+        |b| Ok(b.free(&["a", "b", "e", "f", "A", "B", "m", "n"])? && not_a0_int(b, "m")?),
+        |b| {
+            let sn = pw(b.t("sin", 1)?, b.g("n")?)?;
+            let first = pw(plus_of(&[b.g("a")?, times_of(&[b.g("b")?, sn.clone()])?])?, b.g("m")?)?;
+            times_of(&[first, plus_of(&[b.g("A")?, times_of(&[b.g("B")?, sn])?])?])
+        },
+    ));
+
+    // ── Cotangent to tangent ───────────────────────────────────────────────
+
+    // 2.0 (a trg)^m (b cot)^n
+    for (f, h, s) in [("cos", "sin", 1), ("sin", "cos", -1), ("csc", "sec", -1), ("sec", "csc", 1)] {
+        try_clause!(cl.apply(
+            &[f, "cot"],
+            || t(vec![cl.scaled("a", f, "m"), cl.scaled("b", "cot", "n")]),
+            fr(&["a", "b", "e", "f", "m", "n"]),
+            |b| times_of(&[sc(b, 1, "a", h, s, "m")?, sc(b, -1, "b", "tan", s, "n")?]),
+        ));
+    }
+    // 2.1.1 (a + b cot)^n
+    try_clause!(cl.apply(&["cot"], || cl.linear("a", "b", "cot", "n", false), fr(&["a", "b", "e", "f", "n"]), |b| {
+        li(b, "a", -1, "b", "tan", 1, "n")
+    }));
+    // 2.1.2, 2.1.3 (d trg)^m (a + b cot)^n
+    for (f, h, s) in [("csc", "sec", -1), ("sin", "cos", -1), ("cos", "sin", 1), ("sec", "csc", 1)] {
+        try_clause!(cl.apply(
+            &[f, "cot"],
+            || t(vec![cl.scaled("d", f, "m"), cl.linear("a", "b", "cot", "n", true)]),
+            fr(&["a", "b", "d", "e", "f", "m", "n"]),
+            |b| times_of(&[sc(b, 1, "d", h, s, "m")?, li(b, "a", -1, "b", "tan", s, "n")?]),
+        ));
+    }
+    // 2.2.1 (a + b cot)^m (c + d cot)^n
+    try_clause!(cl.apply(
+        &["cot"],
+        || t(vec![cl.linear("a", "b", "cot", "m", false), cl.linear("c", "d", "cot", "n", false)]),
+        fr(&["a", "b", "c", "d", "e", "f", "m", "n"]),
+        |b| times_of(&[li(b, "a", -1, "b", "tan", 1, "m")?, li(b, "c", -1, "d", "tan", 1, "n")?]),
+    ));
+    // 2.2.3 (g cot)^p (a + b cot)^m (c + d cot|tan)^n
+    for (f, h) in [("cot", "tan"), ("tan", "cot")] {
+        try_clause!(cl.apply(
+            &["cot", f],
+            || t(vec![cl.scaled("g", "cot", "p"), cl.linear("a", "b", "cot", "m", false), cl.linear("c", "d", f, "n", false)]),
+            fr(&["a", "b", "c", "d", "e", "f", "g", "m", "n", "p"]),
+            |b| times_of(&[sc(b, -1, "g", "tan", 1, "p")?, li(b, "a", -1, "b", "tan", 1, "m")?, li(b, "c", -1, "d", h, 1, "n")?]),
+        ));
+    }
+    // 2.3.1 (a + b cot)^m (c + d cot)^n (A + B cot)
+    try_clause!(cl.apply(
+        &["cot"],
+        || {
+            let ab = plus_(vec![o0("A"), times_(vec![o1("B"), cl.trig("cot")])]);
+            t(vec![cl.linear("a", "b", "cot", "m", false), cl.linear("c", "d", "cot", "n", false), ab])
+        },
+        fr(&["a", "b", "c", "d", "e", "f", "A", "B", "m", "n"]),
+        |b| {
+            let ab = plus_of(&[b.g("A")?, neg(times_of(&[b.g("B")?, b.t("tan", 1)?])?)?])?;
+            times_of(&[li(b, "a", -1, "b", "tan", 1, "m")?, li(b, "c", -1, "d", "tan", 1, "n")?, ab])
+        },
+    ));
+    // 2.4.1 (a + b cot)^m (A + B cot + C cot^2), (a + b cot)^m (A + C cot^2)
+    for with_b in [true, false] {
+        try_clause!(cl.apply(
+            &["cot"],
+            || t(vec![cl.linear("a", "b", "cot", "m", false), cl.quadratic("cot", with_b.then_some("B"))]),
+            move |b| b.free(if with_b { &["a", "b", "e", "f", "A", "B", "C", "m"] } else { &["a", "b", "e", "f", "A", "C", "m"] }),
+            |b| times_of(&[li(b, "a", -1, "b", "tan", 1, "m")?, qu(b, -1, "tan", with_b)?]),
+        ));
+    }
+    // 2.4.2 (a + b cot)^m (c + d cot)^n (A + B cot + C cot^2), ... (A + C cot^2)
+    for with_b in [true, false] {
+        try_clause!(cl.apply(
+            &["cot"],
+            || {
+                t(vec![
+                    cl.linear("a", "b", "cot", "m", false),
+                    cl.linear("c", "d", "cot", "n", false),
+                    cl.quadratic("cot", with_b.then_some("B")),
+                ])
+            },
+            move |b| {
+                b.free(if with_b { &["a", "b", "c", "d", "e", "f", "A", "B", "C", "m", "n"] } else { &["a", "b", "c", "d", "e", "f", "A", "C", "m", "n"] })
+            },
+            |b| times_of(&[li(b, "a", -1, "b", "tan", 1, "m")?, li(b, "c", -1, "d", "tan", 1, "n")?, qu(b, -1, "tan", with_b)?]),
+        ));
+    }
+    // 2.7 (a + b (c cot)^n)^p, (d trg)^m (a + b (c cot)^n)^p
+    try_clause!(family("cot", -1, "tan", &["a", "b", "c", "e", "f", "n", "p"]));
+
+    // ── Cosecant to secant ─────────────────────────────────────────────────
+
+    // 3.1.1 (a + b sec)^n
+    try_clause!(cl.apply(&["sec"], || cl.linear("a", "b", "sec", "n", false), fr(&["a", "b", "e", "f", "n"]), |b| {
+        li(b, "a", 1, "b", "csc", 1, "n")
+    }));
+    // 3.1.2, 3.1.3, 3.1.4 (g trg)^p (a + b sec)^m
+    for (f, h, k, s, ks) in [("sec", "csc", 1, 1, 1), ("sin", "cos", 1, -1, -1), ("csc", "sec", 1, -1, -1), ("tan", "cot", -1, 1, 1)] {
+        try_clause!(cl.apply(
+            &[f, "sec"],
+            || t(vec![cl.scaled("g", f, "p"), cl.linear("a", "b", "sec", "m", true)]),
+            fr(&["a", "b", "e", "f", "g", "m", "p"]),
+            |b| times_of(&[sc(b, k, "g", h, s, "p")?, li(b, "a", ks, "b", "csc", s, "m")?]),
+        ));
+    }
+    // 3.2.1 (a + b sec)^m (c + d sec)^n
+    try_clause!(cl.apply(
+        &["sec"],
+        || t(vec![cl.linear("a", "b", "sec", "m", false), cl.linear("c", "d", "sec", "n", false)]),
+        fr(&["a", "b", "c", "d", "e", "f", "m", "n"]),
+        |b| times_of(&[li(b, "a", 1, "b", "csc", 1, "m")?, li(b, "c", 1, "d", "csc", 1, "n")?]),
+    ));
+    // 3.2.2 (g sec|cos)^p (a + b sec)^m (c + d sec)^n
+    for (g, gh) in [("sec", "csc"), ("cos", "sin")] {
+        try_clause!(cl.apply(
+            &[g, "sec"],
+            || t(vec![cl.scaled("g", g, "p"), cl.linear("a", "b", "sec", "m", false), cl.linear("c", "d", "sec", "n", false)]),
+            fr(&["a", "b", "c", "d", "e", "f", "g", "m", "n", "p"]),
+            |b| times_of(&[sc(b, 1, "g", gh, 1, "p")?, li(b, "a", 1, "b", "csc", 1, "m")?, li(b, "c", 1, "d", "csc", 1, "n")?]),
+        ));
+    }
+    // 3.3.1 (a + b sec)^m (d sec)^n (A + B sec)
+    try_clause!(cl.apply(
+        &["sec"],
+        || {
+            let ab = plus_(vec![o0("A"), times_(vec![o1("B"), cl.trig("sec")])]);
+            t(vec![cl.linear("a", "b", "sec", "m", false), cl.scaled("d", "sec", "n"), ab])
+        },
+        fr(&["a", "b", "d", "e", "f", "A", "B", "m", "n"]),
+        |b| {
+            let ab = plus_of(&[b.g("A")?, times_of(&[b.g("B")?, b.t("csc", 1)?])?])?;
+            times_of(&[li(b, "a", 1, "b", "csc", 1, "m")?, sc(b, 1, "d", "csc", 1, "n")?, ab])
+        },
+    ));
+    // 3.3.1 (a + b sec)^m (c + d sec)^n (A + B sec)^p
+    try_clause!(cl.apply(
+        &["sec"],
+        || {
+            t(vec![
+                cl.linear("a", "b", "sec", "m", false),
+                cl.linear("c", "d", "sec", "n", false),
+                cl.linear("A", "B", "sec", "p", false),
+            ])
+        },
+        fr(&["a", "b", "c", "d", "e", "f", "A", "B", "m", "n", "p"]),
+        |b| times_of(&[li(b, "a", 1, "b", "csc", 1, "m")?, li(b, "c", 1, "d", "csc", 1, "n")?, li(b, "A", 1, "B", "csc", 1, "p")?]),
+    ));
+    // 3.4.1 (a + b sec)^m (A + B sec + C sec^2), (a + b sec)^m (A + C sec^2)
+    for with_b in [true, false] {
+        try_clause!(cl.apply(
+            &["sec"],
+            || t(vec![cl.linear("a", "b", "sec", "m", false), cl.quadratic("sec", with_b.then_some("B"))]),
+            move |b| b.free(if with_b { &["a", "b", "e", "f", "A", "B", "C", "m"] } else { &["a", "b", "e", "f", "A", "C", "m"] }),
+            |b| times_of(&[li(b, "a", 1, "b", "csc", 1, "m")?, qu(b, 1, "csc", with_b)?]),
+        ));
+    }
+    // 3.4.2 (a + b sec)^m (d sec)^n (A + B sec + C sec^2), ... (A + C sec^2)
+    for with_b in [true, false] {
+        try_clause!(cl.apply(
+            &["sec"],
+            || t(vec![cl.linear("a", "b", "sec", "m", false), cl.scaled("d", "sec", "n"), cl.quadratic("sec", with_b.then_some("B"))]),
+            move |b| b.free(if with_b { &["a", "b", "d", "e", "f", "A", "B", "C", "m", "n"] } else { &["a", "b", "d", "e", "f", "A", "C", "m", "n"] }),
+            |b| times_of(&[li(b, "a", 1, "b", "csc", 1, "m")?, sc(b, 1, "d", "csc", 1, "n")?, qu(b, 1, "csc", with_b)?]),
+        ));
+    }
+    // 3.7 (a + b (c csc)^n)^p, (d trg)^m (a + b (c csc)^n)^p
+    try_clause!(family("csc", -1, "sec", &["a", "b", "c", "e", "f", "n", "p"]));
+
+    Ok(u.clone())
 }
 
 pub fn deactivate(u: &Basic, x: &Basic) -> R<Basic> {
