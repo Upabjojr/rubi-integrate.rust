@@ -121,8 +121,8 @@ regenerate.
 
 7426 of Rubi's 7434 rules translate (all 200 modules `Rubi.m` loads; the
 live count and the missing functions are in `crates/rubi-rules/src/REPORT.md`).
-The latest scorecard (`docs/scorecards/2026-11-26-held-patterns.md`) integrates
-55.3% of a 1-in-20 sample of the test suite correctly.
+The latest scorecard (`docs/scorecards/2026-11-26-inert-trig.md`) integrates
+56.9% of a 1-in-20 sample of the test suite correctly.
 The trig dispatch works (`DeactivateTrig`/`ActivateTrig`, with Rubi's
 `FixInertTrigFunction` and `UnifyInertTrigFunction`). Several of Rubi's normalizers (`Simp`, `Dist`, `Rt`,
 `Subst`'s simplifications, `ExpandIntegrand`'s special cases,
