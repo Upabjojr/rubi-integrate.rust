@@ -168,3 +168,119 @@ fn deactivate_fix_and_unify_inert_trig() {
     // free factors pulled out
     assert_eq!(d("3*a*cos(x)**5"), "3*a*sin(x + pi/2)**5");
 }
+
+/// The printed form of `a` is that of `expected` (parsed and printed), or
+/// `expected` itself (a form the parser would rewrite, e.g. `2*(1 + x)`).
+thread_local! { static MISMATCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
+fn chk(a: &Basic, expected: &str) {
+    if std::env::var("CHK_ALL").is_ok() { eprintln!("GOT {}", sstr(a)); return; }
+    let got = sstr(a);
+    if got != expected && got != sstr(&p(expected)) {
+        eprintln!("MISMATCH\n  got: {got}\n want: {}", sstr(&p(expected)));
+        MISMATCHES.with(|m| m.set(m.get() + 1));
+    }
+}
+
+/// `ExpandIntegrand[u, x]`, clause by clause (Rubi's order; the expected
+/// forms worked out from the definitions in IntegrationUtilityFunctions.m).
+#[test]
+fn expand_integrand_clauses() {
+    let x = p("x");
+    let e = |s: &str| expand_integrand(&[p(s), x.clone()]).unwrap();
+    let e3 = |u: &str, v: &str| expand_integrand(&[p(u), p(v), x.clone()]).unwrap();
+    // u^p with u a sum: Expand, then ExpandCleanup
+    chk(&e("(1 + x)**3"), "x**3 + 3*x**2 + 3*x + 1");
+    // (a + b x^n)^p, n < 0: x^(n p) (b + a x^-n)^p, then PolynomialDivide
+    chk(&e("1/(a + b/x**2)"), "1/a - b/(a*(b + a*x**2))");
+    // (a + b F^u)^p (c + d F^v)^q: in x = F^v
+    chk(&e("exp(2*x)/(a + b*exp(x))"), "a**2/(b**2*(a + b*exp(x))) - a/b**2 + exp(x)/b");
+    // (a + b x)^m F^(e (c + d x)^n)/(g + h x) with b c - a d == 0
+    chk(&e("(1 + x)**2*exp(1 + x)/(3 + x)"), "4*exp(1 + x)/(3 + x) + (1 + x)*exp(1 + x) - 2*exp(1 + x)");
+    // x^m (e + f x)^p F^(b (c + d x)): ExpandLinearProduct for 0 < m <= p
+    chk(&e("x*(2 + 3*x)**2*exp(x)"), "(2 + 3*x)**3*exp(x)/3 - 2*(2 + 3*x)**2*exp(x)/3");
+    // ... and ExpandIntegrand[F, x^m (e + f x)^p] for p < 0
+    chk(&e("x**2*exp(3 + 2*x)/(5 + x)"), "x*exp(3 + 2*x) - 5*exp(3 + 2*x) + 25*exp(3 + 2*x)/(5 + x)");
+    // u F^(e (c + d x)): F distributed over the polynomial (n = 1), else unchanged
+    chk(&e("(1 + x)**2*exp(x)"), "x**2*exp(x) + 2*x*exp(x) + exp(x)");
+    chk(&e("x**2*exp(x**2)"), "x**2*exp(x**2)");
+    // u (a + b x)^m Log[...]
+    chk(&e("x**2*log(x)/(1 + x)"), "x*log(x) - log(x) + log(x)/(1 + x)");
+    // F[u]^m (a + b G[u])^n with F[u] G[u] == 1
+    chk(&e("csc(x)**3/(a + b*sin(x))"), "1/(a*sin(x)**3) - b/(a**2*sin(x)**2) + b**2/(a**3*sin(x)) - b**3/(a**3*(a + b*sin(x)))");
+    // u (a + b Log[(e + f x)])^n and u (a + b ArcSin[c + d x])^n: in powers of the linear
+    chk(&e("x**2*log(1 + x)**2"), "(x + 1)**2*log(x + 1)**2 - 2*(x + 1)*log(x + 1)**2 + log(x + 1)**2");
+    chk(&e("x**2*asin(1 + 2*x)**2"), "(1 + 2*x)**2*asin(1 + 2*x)**2/4 - (1 + 2*x)*asin(1 + 2*x)**2/2 + asin(1 + 2*x)**2/4");
+    // (a + b x)^m/(c + d x), symbolic and rational coefficients
+    chk(&e("(a + b*x)**3/(c + d*x)"), "b*(a + b*x)**2/d + b*(a*d - b*c)*(a + b*x)/d**2 + b*(a*d - b*c)**2/d**3 + (a*d - b*c)**3/(d**3*(c + d*x))");
+    chk(&e("(2 + 3*x)**3/(1 + x)"), "27*x**2 + 27*x + 9 - 1/(1 + x)");
+    // u (a + b x)^m: the shorter of ExpandLinearProduct and the expansion
+    chk(&e("(a + b*x)**5*(c + d*x)**2"), "d**2*(a + b*x)**7/b**2 + 2*d*(b*c - a*d)*(a + b*x)**6/b**2 + (a**2*d**2 - 2*a*b*c*d + b**2*c**2)*(a + b*x)**5/b**2");
+    chk(&e("x**2*(1 + x)"), "x**3 + x**2");
+    chk(&e("x**3*(1 + x)**(1/3)"), "(1 + x)**(10/3) - 3*(1 + x)**(7/3) + 3*(1 + x)**(4/3) - (1 + x)**(1/3)");
+    // u v^n (a + b x)^m: PolynomialQuotientRemainder[u, v^-n]
+    chk(&e("x**2/((1 + x)*sqrt(2 + x))"), "sqrt(2 + x) - 3/sqrt(2 + x) + 1/((1 + x)*sqrt(2 + x))");
+    // 1/(a + b u^n), n even: Rt[-a/b, 2] = Sqrt[-a]/Sqrt[b]
+    chk(&e("1/(a + b*x**2)"), "sqrt(-a)/(2*a*(sqrt(-a) - sqrt(b)*x)) + sqrt(-a)/(2*a*(sqrt(-a) + sqrt(b)*x))");
+    // (a + b u)^m (c + d u), m < 0
+    chk(&e("(2 + 3*sin(x))/(1 + sin(x))**3"), "3/(1 + sin(x))**2 - 1/(1 + sin(x))**3");
+    // 1/(a + b u^n): n terms; Rt[-a/b, 3] = -a^(1/3)/b^(1/3)
+    chk(
+        &e("1/(a + b*x**3)"),
+        "-1/(3*a**(2/3)*(-a**(1/3) - b**(1/3)*x)) - 1/(3*a**(2/3)*(-a**(1/3) - (-1)**(2/3)*b**(1/3)*x)) - 1/(3*a**(2/3)*(-a**(1/3) + (-1)**(1/3)*b**(1/3)*x))",
+    );
+    // (c + d u^m)/(a + b u^n): with a = b = c = d = 1 the term k = 3 vanishes
+    chk(&e("(1 + x)/(1 + x**3)"), "(-1 + (-1)**(2/3))/(3*(-1)**(1/3)*x - 3) + (-1 - (-1)**(1/3))/(-3*(-1)**(2/3)*x - 3)");
+    // (a + b u^n + c u^2n)^p: the two roots of the quadratic
+    chk(
+        &e("1/(a + b*sin(x) + c*sin(x)**2)"),
+        "2*c/(sqrt(b**2 - 4*a*c)*(b - sqrt(b**2 - 4*a*c) + 2*c*sin(x))) - 2*c/(sqrt(b**2 - 4*a*c)*(b + sqrt(b**2 - 4*a*c) + 2*c*sin(x)))",
+    );
+    // (d + e u^n)/(a + b u^n + c u^2n)
+    chk(
+        &e("(d + e*x)/(a + b*x + c*x**2)"),
+        "(e + (2*c*d - b*e)/sqrt(b**2 - 4*a*c))/(b - sqrt(b**2 - 4*a*c) + 2*c*x) + (e - (2*c*d - b*e)/sqrt(b**2 - 4*a*c))/(b + sqrt(b**2 - 4*a*c) + 2*c*x)",
+    );
+    // (c + d u^n)/(a + b u^2n) with n = 1/2 (u = x, n2 = 1 by default)
+    chk(
+        &e("(c + d*sqrt(x))/(a + b*x)"),
+        "-(c - d*sqrt(-a)/sqrt(b))/(2*sqrt(b)*sqrt(-a)*(sqrt(x) + sqrt(-a)/sqrt(b))) - (c + d*sqrt(-a)/sqrt(b))/(2*sqrt(b)*sqrt(-a)*(-sqrt(x) + sqrt(-a)/sqrt(b)))",
+    );
+    // u/v with polynomials: PolynomialDivide
+    chk(&e("(x**4 + 1)/(x**2 + x + 1)"), "x**2 - x + (x + 1)/(x**2 + x + 1)");
+    // u (a x)^p: ExpandToSum with MergeMonomials
+    chk(&e("(1 + x)**2*(a*x)**(2/3)"), "(a*x)**(2/3) + 2*(a*x)**(5/3)/a + (a*x)**(8/3)/a**2");
+    // u v^p, p not an integer: v^p distributed over the expansion of u
+    chk(&e("(1 + x)**2*(1 + x**2)**(1/3)"), "x**2*(1 + x**2)**(1/3) + 2*x*(1 + x**2)**(1/3) + (1 + x**2)**(1/3)");
+    // ExpandExpression: partial fractions in a kernel (sin), Rubi's 4.1.9 #16
+    chk(
+        &e("1/(sin(x)**3*(a + b*sin(x)))"),
+        "1/(a*sin(x)**3) - b/(a**2*sin(x)**2) + b**2/(a**3*sin(x)) - b**3/(a**3*(a + b*sin(x)))",
+    );
+    // u^m/(a + b u^n), 0 < m < n: ExpandBinomial (n/g odd, PosQ[a/b])
+    chk(
+        &e("sin(x)**2/(a + b*sin(x)**3)"),
+        "1/(3*b**(2/3)*(a**(1/3) + b**(1/3)*sin(x))) + 1/(3*b**(2/3)*((-1)**(2/3)*a**(1/3) + b**(1/3)*sin(x))) + 1/(3*b**(2/3)*(-(-1)**(1/3)*a**(1/3) + b**(1/3)*sin(x)))",
+    );
+    // no clause: u
+    chk(&e("x/(x + sqrt(1 + x**2))"), "x/(x + sqrt(1 + x**2))");
+    // ExpandIntegrand[u, v, x]: the Log clause keeps A/x + B/(d + e x) together
+    chk(&e3("log(c*x)", "1/(x*(d + e*x))"), "log(c*x)/(x*(d + e*x))");
+    // ... else u distributed over the expansion of v
+    chk(&e3("log(c*x)**2", "x**2/(1 + x)"), "x*log(c*x)**2 - log(c*x)**2 + log(c*x)**2/(1 + x)");
+    assert_eq!(MISMATCHES.with(|m| m.get()), 0);
+}
+
+#[test]
+fn expansion_helpers() {
+    let x = p("x");
+    // PolynomialDivide: the remainder's x-free factors and lowest power taken out
+    chk(&polynomial_divide(&[p("x**3 + 2*x**2"), p("x**2 + 1"), x.clone()]).unwrap(), "x + (-x - 2)/(x**2 + 1) + 2");
+    // ExpandToSum[u, v, x]: u merged with the monomials of v
+    chk(&expand_to_sum(&[p("sqrt(x)"), p("(1 + x)**2"), x.clone()]).unwrap(), "sqrt(x) + 2*x**(3/2) + x**(5/2)");
+    // ExpandExpression: Apart, then ExpandCleanup
+    chk(&expand_expression(&[p("1/(x*(1 + x))"), x.clone()]).unwrap(), "1/x - 1/(1 + x)");
+    // ExpandLinearProduct[v, u, a, b, x]
+    chk(&expand_linear_product(&[p("exp(x)"), p("x**2"), p("1"), p("1"), x]).unwrap(), "(x + 1)**2*exp(x) - 2*(x + 1)*exp(x) + exp(x)");
+    assert_eq!(MISMATCHES.with(|m| m.get()), 0);
+}

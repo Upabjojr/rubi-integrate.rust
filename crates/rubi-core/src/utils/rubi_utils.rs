@@ -219,7 +219,7 @@ pub fn expand_to_sum(a: &[Basic]) -> R<Basic> {
     if a.len() == 3 {
         let (u, v, x) = (&a[0], &a[1], &a[2]);
         let w = expand_to_sum(&[v.clone(), x.clone()])?;
-        return distribute(u, &w, x);
+        return distribute_over_terms(u, &w, x);
     }
     let (u, x) = (&a[0], &a[1]);
     if let Some(c) = poly_coefficients(u, x)?.or(poly_coefficients(&together_expr(u)?, x)?) {
@@ -234,33 +234,6 @@ pub fn expand_to_sum(a: &[Basic]) -> R<Basic> {
         return Ok(add(&[p, mul(&[q, pow(x, &n)?])?])?);
     }
     expand_mma(u)
-}
-
-/// `ExpandIntegrand[u, x]`: `u` as a sum of simpler terms;
-/// `ExpandIntegrand[u, v, x]`: `u` times the expansion of `v`, distributed.
-///
-/// First version: Mathematica's `Expand`, then partial fractions for a
-/// rational function of `x` (Rubi's special cases are not ported yet).
-pub fn expand_integrand(a: &[Basic]) -> R<Basic> {
-    if a.len() == 3 {
-        let (u, v, x) = (&a[0], &a[1], &a[2]);
-        let w = expand_integrand(&[v.clone(), x.clone()])?;
-        return distribute(u, &w, x);
-    }
-    let (u, x) = (&a[0], &a[1]);
-    let e = expand_mma(u)?;
-    if e.is_add() {
-        return Ok(e);
-    }
-    if is_rational_function(u, x) {
-        let (_, d) = sympy_extras_core::core::expr::as_numer_denom(u)?;
-        if d.has(x) {
-            if let Ok(p) = sympy_extras_core::polys::partfrac::apart(u, Some(x), false) {
-                return Ok(p);
-            }
-        }
-    }
-    Ok(e)
 }
 
 /// `Together` then `Simplify` (Rubi's `TogetherSimplify`).
@@ -495,13 +468,6 @@ fn normalize_integrand_aux(u: &Basic, x: &Basic) -> R<Basic> {
         return Ok(mul(&fs)?);
     }
     normalize_integrand_factor(u, x)
-}
-
-/// `PolynomialDivide[u, v, x]`: `quotient + remainder/v`.
-pub fn polynomial_divide(a: &[Basic]) -> R<Basic> {
-    let q = crate::utils::polynomial_quotient(a)?;
-    let r = crate::utils::polynomial_remainder(a)?;
-    Ok(add(&[q, div(&r, &a[1])?])?)
 }
 
 // ─── trig activation (Rubi's inert trig functions) ──────────────────────────
@@ -2094,6 +2060,9 @@ pub fn part(a: &[Basic]) -> R<Basic> {
 pub fn expand_linear_product(a: &[Basic]) -> R<Basic> {
     let (v, u, x) = (&a[0], &a[1], &a[4]);
     let (a, b) = (&a[2], &a[3]);
+    if !(is_free(a, x) && is_free(b, x) && is_polynomial(u, x)?) {
+        return Err(RubiError::Type("ExpandLinearProduct of a non-polynomial".into()));
+    }
     let shifted = replace_all(u, vec![(x.clone(), div(&sub(x, a)?, b)?)])?;
     let Some(cs) = poly_coefficients(&shifted, x)? else {
         return Err(RubiError::Type("ExpandLinearProduct of a non-polynomial".into()));
@@ -2101,8 +2070,7 @@ pub fn expand_linear_product(a: &[Basic]) -> R<Basic> {
     let lin = add(&[a.clone(), mul(&[b.clone(), x.clone()])?])?;
     let mut ts = Vec::new();
     for (i, c) in cs.iter().enumerate() {
-        // SimplifyTerm: Simplify, then Together
-        let c = core_together(&simplify_small(c)?, false, true)?;
+        let c = simplify_term(c, x)?;
         ts.push(mul(&[v.clone(), c, pow(&lin, &int(i as i64))?])?);
     }
     Ok(add(&ts)?)
@@ -2348,57 +2316,6 @@ pub fn polynomial_in_subst(a: &[Basic]) -> R<Basic> {
     replace_all(&s, vec![(x.clone(), back)])
 }
 
-/// `ExpandAlgebraicFunction[u, x]`: a product with a sum factor (or a
-/// positive integer power of a sum) distributed; `None` otherwise.
-fn expand_algebraic_function(u: &Basic, x: &Basic) -> R<Option<Basic>> {
-    let fs = if u.is_mul() { u.args().to_vec() } else { vec![u.clone()] };
-    for (i, f) in fs.iter().enumerate() {
-        let rest = || -> R<Basic> {
-            Ok(mul(&fs.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, g)| g.clone()).collect::<Vec<_>>())?)
-        };
-        if f.is_add() && !is_free(f, x) && fs.len() > 1 {
-            return Ok(Some(times_each(f, &rest()?)?));
-        }
-        if f.is_pow() && f.args()[0].is_add() && !is_free(&f.args()[0], x) && rational(&f.args()[1]).is_some_and(|r| r.is_int() && *r > Rat::from(0)) {
-            let w = expand_mma(f)?;
-            if w.is_add() {
-                return Ok(Some(times_each(&w, &rest()?)?));
-            }
-        }
-    }
-    Ok(None)
-}
-
-/// `ExpandExpression[u, x]`: `u` expanded into a sum (algebraic expansion,
-/// then sympy-extras-core's `apart`, then `Expand`). Rubi's `ExpandCleanup`
-/// of the sum (collecting reciprocals of linears) is not ported yet.
-pub fn expand_expression(a: &[Basic]) -> R<Basic> {
-    let (u, x) = (&a[0], &a[1]);
-    if truth(&algebraic_function_q(&[u.clone(), x.clone()])?) && !is_rational_function(u, x) {
-        if let Some(v) = expand_algebraic_function(u, x)? {
-            if v.is_add() {
-                return Ok(v);
-            }
-        }
-    }
-    if let Ok(v) = apart(&[u.clone(), x.clone()]) {
-        if v.is_add() {
-            return Ok(v);
-        }
-    }
-    let r = rational_function_factors(a)?;
-    if let Ok(v) = apart(&[r, x.clone()]) {
-        if v.is_add() {
-            return times_each(&v, &nonrational_function_factors(a)?);
-        }
-    }
-    let v = expand_mma(u)?;
-    if v.is_add() {
-        return Ok(v);
-    }
-    core_together(&simplify_small(u)?, false, true).map_err(Into::into)
-}
-
 /// `RationalFunctionExponents[u, x]`: the degrees `(numerator, denominator)`
 /// of the rational function `u`.
 fn rational_exponents(u: &Basic, x: &Basic) -> R<(i64, i64)> {
@@ -2472,4 +2389,1564 @@ pub fn simpler_integrand_q(a: &[Basic]) -> R<Basic> {
     let (p, q) = rational_exponents(&u1, x)?;
     let (r, s) = rational_exponents(&v1, x)?;
     Ok(boolean(p + q < r + s))
+}
+
+// ─── ExpandIntegrand (Rubi's IntegrationUtilityFunctions.m, "Expansion functions") ───
+
+thread_local! {
+    /// The nesting depth of `ExpandIntegrand` (a guard: Rubi's clauses
+    /// recurse on smaller expressions, the guard only stops a runaway).
+    static EXPAND_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The counter of the fresh symbols of `Module[{q}, ...]` and `SmartApart`.
+    static FRESH: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The largest nesting of `ExpandIntegrand` (deeper: `u` unexpanded).
+const EXPAND_MAX_DEPTH: usize = 40;
+
+/// A fresh symbol (Mathematica's `Module` local `name$nnn`); a plain symbol,
+/// so that the matcher can read the expressions holding it.
+fn fresh_symbol(name: &str) -> Basic {
+    let n = FRESH.with(|c| {
+        let v = c.get() + 1;
+        c.set(v);
+        v
+    });
+    crate::expr::sym(&format!("{name}$rubi{n}"))
+}
+
+/// A small integer value.
+fn small_int(e: &Basic) -> Option<i64> {
+    rational(e).filter(|r| r.is_int()).and_then(|r| sympy_extras_core::numbers::numer(r).to_string().parse::<i64>().ok())
+}
+
+fn neg(e: &Basic) -> R<Basic> {
+    Ok(mul(&[int(-1), e.clone()])?)
+}
+
+fn terms_of(u: &Basic) -> Vec<Basic> {
+    if u.is_add() { u.args().to_vec() } else { vec![u.clone()] }
+}
+
+fn factors_of(u: &Basic) -> Vec<Basic> {
+    if u.is_mul() { u.args().to_vec() } else { vec![u.clone()] }
+}
+
+fn lin_of(a: &Basic, b: &Basic, x: &Basic) -> R<Basic> {
+    Ok(add(&[a.clone(), mul(&[b.clone(), x.clone()])?])?)
+}
+
+impl Bound<'_> {
+    fn int_of(&self, name: &str) -> R<Option<i64>> {
+        Ok(small_int(&self.g(name)?))
+    }
+
+    /// `IGtQ[name, k]`.
+    fn igt(&self, name: &str, k: i64) -> R<bool> {
+        Ok(self.int_of(name)?.is_some_and(|v| v > k))
+    }
+
+    /// `ILtQ[name, k]`.
+    fn ilt(&self, name: &str, k: i64) -> R<bool> {
+        Ok(self.int_of(name)?.is_some_and(|v| v < k))
+    }
+
+    fn poly(&self, name: &str) -> R<bool> {
+        is_polynomial(&self.g(name)?, self.x)
+    }
+}
+
+/// The bindings of the first match of `pattern` against `subject` whose
+/// condition holds.
+fn clause_match(subject: &omnimatch::Expr, x: &Basic, pattern: omnimatch::Expr, cond: impl Fn(&Bound) -> R<bool>) -> Option<crate::rule::Binds> {
+    first_match(subject, pattern, |b| cond(&Bound { b, x }))
+}
+
+/// Mathematica's `Expand[u, x]`: the parts of `u` with `x` expanded, the
+/// factors free of `x` left alone.
+fn expand_in(u: &Basic, x: &Basic) -> R<Basic> {
+    if is_free(u, x) {
+        return Ok(u.clone());
+    }
+    if u.is_add() {
+        let ts: Vec<Basic> = u.args().iter().map(|t| expand_in(t, x)).collect::<R<_>>()?;
+        return Ok(add(&ts)?);
+    }
+    if u.is_mul() {
+        let (free, rest): (Vec<Basic>, Vec<Basic>) = u.args().iter().cloned().partition(|f| is_free(f, x));
+        if !free.is_empty() {
+            let e = expand_mma(&mul(&rest)?)?;
+            return times_each(&e, &mul(&free)?);
+        }
+    }
+    expand_mma(u)
+}
+
+/// `Distribute[u, Plus, Times]`: the product `u` multiplied out over its sum
+/// factors.
+fn distribute_plus(u: &Basic) -> R<Basic> {
+    if !u.is_mul() {
+        return Ok(u.clone());
+    }
+    let mut acc: Vec<Basic> = vec![Basic::one()];
+    for f in u.args() {
+        let ts = terms_of(f);
+        if acc.len() * ts.len() > 20_000 {
+            return Err(RubiError::Type("Distribute of too many terms".into()));
+        }
+        let mut next = Vec::with_capacity(acc.len() * ts.len());
+        for a in &acc {
+            for t in &ts {
+                next.push(mul(&[a.clone(), t.clone()])?);
+            }
+        }
+        acc = next;
+    }
+    Ok(add(&acc)?)
+}
+
+/// `SimplifyTerm[u, x]`: `NormalizeIntegrand[Together[Simplify[u]], x]`.
+fn simplify_term(u: &Basic, x: &Basic) -> R<Basic> {
+    let w = core_together(&simplify_small(u)?, false, true)?;
+    normalize_integrand(&[w, x.clone()])
+}
+
+/// Whether `r` provably depends on `x`: its numeric values at two points
+/// differ (then no simplification makes it free of `x`).
+fn numerically_depends_on(r: &Basic, x: &Basic) -> bool {
+    if has_undefined(r) {
+        return false;
+    }
+    let mut syms: Vec<Basic> = r.free_symbols().into_iter().filter(|s| s != x).collect();
+    syms.sort_by(|p, q| p.compare(q).cmp(&0));
+    let at = |xv: (i64, i64)| {
+        let mut values: Vec<(Basic, Basic)> = syms
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s.clone(), Basic::from_rational(sympy_extras_core::numbers::rat(7 + 3 * i as i64, 10 + i as i64))))
+            .collect();
+        values.push((x.clone(), Basic::from_rational(sympy_extras_core::numbers::rat(xv.0, xv.1))));
+        sympy_extras_core::numeric::reliable_complex(r, 15, &values)
+    };
+    match (at((5, 13)), at((11, 7))) {
+        (Some((a, b)), Some((c, d))) => {
+            let scale = 1.0 + (a * a + b * b).sqrt().max((c * c + d * d).sqrt());
+            ((a - c).powi(2) + (b - d).powi(2)).sqrt() > 1e-8 * scale
+        }
+        _ => false,
+    }
+}
+
+/// Rubi's `UnifySum[u, x]`: the terms of the sum `u` with the same factors
+/// of `x` collected into one (`UnifyTerms`, `UnifyTerm`); `SimplifyTerm[u,
+/// x]` for a non-sum.
+fn unify_sum_rubi(u: &Basic, x: &Basic) -> R<Basic> {
+    if !u.is_add() {
+        return simplify_term(u, x);
+    }
+    // UnifyTerms[lst] = UnifyTerm[First[lst], UnifyTerms[Rest[lst]]]
+    let mut lst: Vec<Basic> = Vec::new();
+    for term in u.args().iter().rev() {
+        let mut merged = false;
+        for l in lst.iter_mut() {
+            let q = div(l, term)?;
+            if !is_free(&q, x) && numerically_depends_on(&q, x) {
+                continue;
+            }
+            let tmp = simplify_small(&q)?;
+            if is_free(&tmp, x) {
+                *l = mul(&[add(&[Basic::one(), tmp])?, term.clone()])?;
+                merged = true;
+                break;
+            }
+        }
+        if !merged {
+            lst.push(term.clone());
+        }
+    }
+    Ok(add(&lst)?)
+}
+
+/// The parts `(v, a, b)` of a term `v/(a + b*x)` (`a` not zero, `a` and `b`
+/// free of `x`), one for each such factor of the term.
+fn reciprocal_linear_parts(t: &Basic, x: &Basic) -> R<Vec<(Basic, Basic, Basic)>> {
+    let mut out = Vec::new();
+    if !t.is_mul() {
+        return Ok(out);
+    }
+    for (i, f) in t.args().iter().enumerate() {
+        if !(f.is_pow() && small_int(&f.args()[1]) == Some(-1) && f.args()[0].is_add()) {
+            continue;
+        }
+        let base = &f.args()[0];
+        let (dep, free): (Vec<Basic>, Vec<Basic>) = base.args().iter().cloned().partition(|s| !is_free(s, x));
+        if dep.len() != 1 || free.is_empty() {
+            continue;
+        }
+        let b = if dep[0] == *x {
+            Basic::one()
+        } else if dep[0].is_mul() && dep[0].args().iter().filter(|g| *g == x).count() == 1 && dep[0].args().iter().all(|g| g == x || is_free(g, x)) {
+            div(&dep[0], x)?
+        } else {
+            continue;
+        };
+        let rest: Vec<Basic> = t.args().iter().enumerate().filter(|(j, _)| *j != i).map(|(_, g)| g.clone()).collect();
+        out.push((mul(&rest)?, add(&free)?, b));
+    }
+    Ok(out)
+}
+
+/// The pairs of terms `e/(a + b*x)`, `f/(c + d*x)` of a sum of at least
+/// three terms (`u_ + e_/(a_ + b_.*x_) + f_/(c_ + d_.*x_)`) for which
+/// `combine(e, a, b, f, c, d)` gives a term: the sum with the pair replaced.
+fn combine_reciprocal_pair(
+    u: &Basic,
+    x: &Basic,
+    combine: impl Fn(&Basic, &Basic, &Basic, &Basic, &Basic, &Basic) -> R<Option<Basic>>,
+) -> R<Option<Basic>> {
+    if !u.is_add() || u.args().len() < 3 {
+        return Ok(None);
+    }
+    let ts = u.args();
+    let parts: Vec<Vec<(Basic, Basic, Basic)>> = ts.iter().map(|t| reciprocal_linear_parts(t, x)).collect::<R<_>>()?;
+    for i in 0..ts.len() {
+        for j in 0..ts.len() {
+            if i == j {
+                continue;
+            }
+            for (e, a, b) in &parts[i] {
+                for (f, c, d) in &parts[j] {
+                    if let Some(w) = combine(e, a, b, f, c, d)? {
+                        let rest: Vec<Basic> = ts.iter().enumerate().filter(|(k, _)| *k != i && *k != j).map(|(_, t)| t.clone()).collect();
+                        return Ok(Some(add(&[add(&rest)?, w])?));
+                    }
+                }
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// `CollectReciprocals[u, x]`: `e/(a + b x) + f/(c + d x)` with `b c + a d
+/// == 0` combined into one term over `a c + b d x^2`.
+fn collect_reciprocals(u: &Basic, x: &Basic) -> R<Basic> {
+    let found = combine_reciprocal_pair(u, x, |e, a, b, f, c, d| {
+        if !(is_free(e, x) && is_free(f, x)) {
+            return Ok(None);
+        }
+        let bc_ad = add(&[mul(&[b.clone(), c.clone()])?, mul(&[a.clone(), d.clone()])?])?;
+        if !eq(&bc_ad, &Basic::zero())? {
+            return Ok(None);
+        }
+        let den = add(&[mul(&[a.clone(), c.clone()])?, mul(&[b.clone(), d.clone(), pow(x, &int(2))?])?])?;
+        let de_bf = add(&[mul(&[d.clone(), e.clone()])?, mul(&[b.clone(), f.clone()])?])?;
+        let ce_af = add(&[mul(&[c.clone(), e.clone()])?, mul(&[a.clone(), f.clone()])?])?;
+        if eq(&de_bf, &Basic::zero())? {
+            return Ok(Some(div(&ce_af, &den)?));
+        }
+        if eq(&ce_af, &Basic::zero())? {
+            return Ok(Some(div(&mul(&[de_bf, x.clone()])?, &den)?));
+        }
+        Ok(None)
+    })?;
+    match found {
+        Some(v) => collect_reciprocals(&v, x),
+        None => Ok(u.clone()),
+    }
+}
+
+/// `ExpandCleanup[u, x]`: the expanded sum `u` tidied (reciprocals of
+/// linears collected, each term simplified, like terms unified).
+fn expand_cleanup(u: &Basic, x: &Basic) -> R<Basic> {
+    // u + v/(a + b x) + w/(c + d x) with b c + a d == 0 and d v + b w == 0
+    let found = combine_reciprocal_pair(u, x, |v, a, b, w, c, d| {
+        let bc_ad = add(&[mul(&[b.clone(), c.clone()])?, mul(&[a.clone(), d.clone()])?])?;
+        let dv_bw = add(&[mul(&[d.clone(), v.clone()])?, mul(&[b.clone(), w.clone()])?])?;
+        if !(eq(&bc_ad, &Basic::zero())? && eq(&dv_bw, &Basic::zero())?) {
+            return Ok(None);
+        }
+        let num = add(&[mul(&[c.clone(), v.clone()])?, mul(&[a.clone(), w.clone()])?])?;
+        let den = add(&[mul(&[a.clone(), c.clone()])?, mul(&[b.clone(), d.clone(), pow(x, &int(2))?])?])?;
+        Ok(Some(div(&num, &den)?))
+    })?;
+    if let Some(v) = found {
+        return expand_cleanup(&v, x);
+    }
+    let v = collect_reciprocals(u, x)?;
+    if !v.is_add() {
+        return Ok(v);
+    }
+    let ts: Vec<Basic> = v.args().iter().map(|t| simplify_term(t, x)).collect::<R<_>>()?;
+    let v = add(&ts)?;
+    if v.is_add() { unify_sum_rubi(&v, x) } else { Ok(v) }
+}
+
+/// `MergeMonomials[u, x]`: products of powers of the same linear merged.
+fn merge_monomials(u: &Basic, x: &Basic) -> R<Basic> {
+    use crate::rule::pat::{dot, lit};
+    let Ok(subject) = crate::expr::to_expr(u) else { return merge_monomials_last(u, x) };
+    let xl = || lit(x.clone());
+    let lin = |a: &str, b: &str| plus_(vec![o0(a), times_(vec![o1(b), xl()])]);
+    // u.*(a. + b.*x)^m.*(c. + d.*x)^n. -> u*b^m/d^m*(c + d*x)^(m + n)
+    if let Some(b) = clause_match(&subject, x, times_(vec![o1("u"), pw_(lin("a", "b"), o1("m")), pw_(lin("c", "d"), o1("n"))]), |b| {
+        Ok(b.free(&["a", "b", "c", "d"])? && b.integer("m")? && {
+            let det = sub(&mul(&[b.g("b")?, b.g("c")?])?, &mul(&[b.g("a")?, b.g("d")?])?)?;
+            eq(&det, &Basic::zero())?
+        })
+    }) {
+        let b = Bound { b: &b, x };
+        let (m, n) = (b.g("m")?, b.g("n")?);
+        let ratio = pw(div(&b.g("b")?, &b.g("d")?)?, m.clone())?;
+        return times_of(&[b.g("u")?, ratio, pw(lin_of(&b.g("c")?, &b.g("d")?, x)?, add(&[m, n])?)?]);
+    }
+    // u.*(a. + b.*x)^m.*(c*(a. + b.*x)^n.)^p -> u*(c*(a + b*x)^n)^(m/n + p)/c^(m/n)
+    if let Some(b) = clause_match(
+        &subject,
+        x,
+        times_(vec![o1("u"), pw_(lin("a", "b"), o1("m")), pw_(times_(vec![dot("c"), pw_(lin("a", "b"), o1("n"))]), dot("p"))]),
+        |b| Ok(b.free(&["a", "b", "c", "m", "n", "p"])? && is_integer(&div(&b.g("m")?, &b.g("n")?)?)),
+    ) {
+        let b = Bound { b: &b, x };
+        let k = div(&b.g("m")?, &b.g("n")?)?;
+        let inner = mul(&[b.g("c")?, pw(lin_of(&b.g("a")?, &b.g("b")?, x)?, b.g("n")?)?])?;
+        return times_of(&[b.g("u")?, pw(inner, add(&[k.clone(), b.g("p")?])?)?, pw(b.g("c")?, neg(&k)?)?]);
+    }
+    // a.*u^m -> a*u^Simplify[m]
+    if let Some(b) = clause_match(&subject, x, times_(vec![o1("a"), pw_(dot("u"), dot("m"))]), |b| b.free(&["a", "m"])) {
+        let b = Bound { b: &b, x };
+        return times_of(&[b.g("a")?, pw(b.g("u")?, simplify_small(&b.g("m")?)?)?]);
+    }
+    merge_monomials_last(u, x)
+}
+
+/// The last clause of `MergeMonomials`: `Cancel[u]` for a linear `u`.
+fn merge_monomials_last(u: &Basic, x: &Basic) -> R<Basic> {
+    if truth(&linear_q(&[u.clone(), x.clone()])?) {
+        return cancel(&[u.clone()]);
+    }
+    Ok(u.clone())
+}
+
+/// `DistributeOverTerms[u, v, x]`: `u` times the terms of `v` (the terms
+/// with `x` merged by `MergeMonomials`).
+fn distribute_over_terms(u: &Basic, v: &Basic, x: &Basic) -> R<Basic> {
+    let w = nonfree_terms(&[v.clone(), x.clone()])?;
+    let free = mul(&[u.clone(), free_terms(&[v.clone(), x.clone()])?])?;
+    let rest = if w.is_add() {
+        let ts: Vec<Basic> = w.args().iter().map(|t| merge_monomials(&mul(&[u.clone(), t.clone()])?, x)).collect::<R<_>>()?;
+        add(&ts)?
+    } else {
+        merge_monomials(&mul(&[u.clone(), w])?, x)?
+    };
+    Ok(add(&[free, rest])?)
+}
+
+/// `CollectRecipTerms[u, x]`: `A/x + B/(d + e x)` with `B + A e == 0` as
+/// `A d/(x (d + e x))`.
+fn collect_recip_terms(u: &Basic, x: &Basic) -> R<Basic> {
+    use crate::rule::pat::{dot, lit};
+    let Ok(subject) = crate::expr::to_expr(u) else { return Ok(u.clone()) };
+    let pat = plus_(vec![
+        o0("u"),
+        times_(vec![o1("A"), pw_(lit(x.clone()), crate::rule::pat::int(-1))]),
+        times_(vec![o1("B"), pw_(plus_(vec![dot("d"), times_(vec![o1("e"), lit(x.clone())])]), crate::rule::pat::int(-1))]),
+    ]);
+    if let Some(b) = clause_match(&subject, x, pat, |b| {
+        Ok(b.free(&["A", "B", "d", "e"])? && eq(&add(&[b.g("B")?, mul(&[b.g("A")?, b.g("e")?])?])?, &Basic::zero())?)
+    }) {
+        let b = Bound { b: &b, x };
+        let d = b.g("d")?;
+        let den = mul(&[x.clone(), lin_of(&d, &b.g("e")?, x)?])?;
+        return Ok(add(&[b.g("u")?, div(&mul(&[b.g("A")?, d])?, &den)?])?);
+    }
+    Ok(u.clone())
+}
+
+// ── SmartApart ──────────────────────────────────────────────────────────────
+
+/// `GensymSubst[u, x, alst]` (with `MakeAssocList`): the kernels of `u` free
+/// of `x` that are not sums, products or integer powers replaced by fresh
+/// symbols (recorded in `alst`).
+fn gensym_subst(u: &Basic, x: &Basic, alst: &mut Vec<(Basic, Basic)>) -> R<Basic> {
+    if u.args().is_empty() {
+        return Ok(u.clone());
+    }
+    if u.is_pow() && is_integer(&u.args()[1]) {
+        return Ok(pow(&gensym_subst(&u.args()[0], x, alst)?, &u.args()[1])?);
+    }
+    if u.is_add() || u.is_mul() {
+        let args: Vec<Basic> = u.args().iter().map(|a| gensym_subst(a, x, alst)).collect::<R<_>>()?;
+        return Ok(if u.is_add() { add(&args)? } else { mul(&args)? });
+    }
+    if is_free(u, x) {
+        if let Some((g, _)) = alst.iter().find(|(_, k)| k == u) {
+            return Ok(g.clone());
+        }
+        let g = fresh_symbol("Rubi");
+        alst.push((g.clone(), u.clone()));
+        return Ok(g);
+    }
+    Ok(u.clone())
+}
+
+/// `Apart[u, v]`, a polynomial in `v` (or a non-rational function) left alone.
+fn apart_in(u: &Basic, v: &Basic) -> R<Basic> {
+    if !is_rational_function(u, v) {
+        return Ok(u.clone());
+    }
+    let (_, d) = as_numer_denom(u)?;
+    if is_free(&d, v) {
+        return Ok(u.clone());
+    }
+    Ok(sympy_extras_core::polys::partfrac::apart(u, Some(v), false)?)
+}
+
+/// The kernels of `u` containing `x`: `x` itself and the applications of
+/// functions; `None` when `u` has a fractional power of an expression with
+/// `x` (not a rational function of its kernels).
+fn x_kernels(u: &Basic, x: &Basic, out: &mut Vec<Basic>) -> bool {
+    if is_free(u, x) {
+        return true;
+    }
+    if u == x {
+        if !out.contains(u) {
+            out.push(u.clone());
+        }
+        return true;
+    }
+    if u.is_add() || u.is_mul() {
+        return u.args().iter().all(|a| x_kernels(a, x, out));
+    }
+    if u.is_pow() {
+        return is_integer(&u.args()[1]) && x_kernels(&u.args()[0], x, out);
+    }
+    if matches!(u.head(), Head::Function(_) | Head::Undefined(_)) {
+        if !out.contains(u) {
+            out.push(u.clone());
+        }
+        return true;
+    }
+    false
+}
+
+/// `Apart[u]` (no variable): the partial fractions of `u` in its kernel when
+/// `u` is a rational function of one kernel with `x` (`x`, `sin(x)`, ...).
+fn apart_kernel(u: &Basic, x: &Basic) -> R<Basic> {
+    let mut ks = Vec::new();
+    if !x_kernels(u, x, &mut ks) || ks.len() != 1 {
+        return Ok(u.clone());
+    }
+    let k = ks.pop().expect("one kernel");
+    if k == *x {
+        return apart_in(u, x);
+    }
+    let y = fresh_symbol("y");
+    let map: std::collections::HashMap<Basic, Basic> = [(k.clone(), y.clone())].into_iter().collect();
+    let w = sympy_extras_core::core::function::xreplace_evaluated(u, &map)?;
+    if !is_free(&w, x) {
+        return Ok(u.clone());
+    }
+    let v = apart_in(&w, &y)?;
+    replace_all(&v, vec![(y, k)])
+}
+
+/// `SmartApart[u, x]` and `SmartApart[u, v, x]` (`var`: `v`): `Apart` with
+/// the kernels free of `x` held as symbols.
+fn smart_apart(u: &Basic, x: &Basic, var: Option<&Basic>) -> R<Basic> {
+    let mut alst = Vec::new();
+    let g = gensym_subst(u, x, &mut alst)?;
+    let tmp = match var {
+        Some(v) => apart_in(&g, v)?,
+        None => apart_kernel(&g, x)?,
+    };
+    let back = replace_all(&tmp, alst)?;
+    if back.has(&Basic::atom(Head::NaN)) || back.has(&Basic::atom(Head::ComplexInfinity)) {
+        return Ok(u.clone());
+    }
+    Ok(back)
+}
+
+/// `ExpandAlgebraicFunction[u, x]`: a product with a sum factor (or a
+/// positive integer power of a sum) distributed; `None` otherwise.
+fn expand_algebraic_function(u: &Basic, x: &Basic) -> R<Option<Basic>> {
+    let fs = factors_of(u);
+    let rest_of = |i: usize| -> R<Basic> { Ok(mul(&fs.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, g)| g.clone()).collect::<Vec<_>>())?) };
+    // u_Plus*v_ with u not free of x
+    for (i, f) in fs.iter().enumerate() {
+        if f.is_add() && !is_free(f, x) && fs.len() > 1 {
+            return Ok(Some(times_each(f, &rest_of(i)?)?));
+        }
+    }
+    // u_Plus^n_*v_. with n a positive integer
+    for (i, f) in fs.iter().enumerate() {
+        if f.is_pow() && f.args()[0].is_add() && !is_free(&f.args()[0], x) && small_int(&f.args()[1]).is_some_and(|n| n > 0) {
+            let w = expand_in(f, x)?;
+            if w.is_add() {
+                return Ok(Some(times_each(&w, &rest_of(i)?)?));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// `ExpandExpression[u, x]`: `u` expanded into a sum (algebraic expansion,
+/// partial fractions, `Expand`), tidied by `ExpandCleanup`; else
+/// `SimplifyTerm[u, x]`.
+pub fn expand_expression(a: &[Basic]) -> R<Basic> {
+    let (u, x) = (&a[0], &a[1]);
+    if truth(&algebraic_function_q(&[u.clone(), x.clone()])?) && !is_rational_function(u, x) {
+        if let Some(v) = expand_algebraic_function(u, x)? {
+            if v.is_add() {
+                return expand_cleanup(&v, x);
+            }
+        }
+    }
+    let v = smart_apart(u, x, None)?;
+    if v.is_add() {
+        return expand_cleanup(&v, x);
+    }
+    let v = smart_apart(&rational_function_factors(a)?, x, Some(x))?;
+    if v.is_add() {
+        let w = nonrational_function_factors(a)?;
+        return expand_cleanup(&times_each(&v, &w)?, x);
+    }
+    let v = expand_in(u, x)?;
+    if v.is_add() {
+        return expand_cleanup(&v, x);
+    }
+    let v = expand_mma(u)?;
+    if v.is_add() {
+        return expand_cleanup(&v, x);
+    }
+    simplify_term(u, x)
+}
+
+// ── Rt ─────────────────────────────────────────────────────────────────────
+
+/// `SplitProduct[func, u]`: the first factor `v` of `u` with `func[v]` and
+/// `u/v`.
+fn split_product_by(u: &Basic, func: &dyn Fn(&Basic) -> R<bool>) -> R<Option<(Basic, Basic)>> {
+    if u.is_mul() {
+        let fs = u.args();
+        for (i, f) in fs.iter().enumerate() {
+            if func(f)? {
+                let rest: Vec<Basic> = fs.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, g)| g.clone()).collect();
+                return Ok(Some((f.clone(), mul(&rest)?)));
+            }
+        }
+        return Ok(None);
+    }
+    Ok(if func(u)? { Some((u.clone(), Basic::one())) } else { None })
+}
+
+fn odd_power(u: &Basic) -> bool {
+    u.is_pow() && small_int(&u.args()[1]).is_some_and(|n| n % 2 != 0)
+}
+
+fn neg_q_of(u: &Basic) -> R<bool> {
+    Ok(truth(&neg_q(&[u.clone()])?))
+}
+
+/// `AtomBaseQ[u]`.
+fn atom_base_q(u: &Basic) -> R<bool> {
+    Ok(u.args().is_empty() || (odd_power(u) && atom_base_q(&u.args()[0])?))
+}
+
+/// `SumBaseQ[u]`.
+fn sum_base_q(u: &Basic) -> R<bool> {
+    Ok(u.is_add() || (odd_power(u) && sum_base_q(&u.args()[0])?))
+}
+
+/// `NegSumBaseQ[u]`.
+fn neg_sum_base_q(u: &Basic) -> R<bool> {
+    Ok((u.is_add() && neg_q_of(&u.args()[0])?) || (odd_power(u) && neg_sum_base_q(&u.args()[0])?))
+}
+
+/// `AllNegTermQ[u]`.
+fn all_neg_term_q(u: &Basic) -> R<bool> {
+    if odd_power(u) {
+        return all_neg_term_q(&u.args()[0]);
+    }
+    if u.is_add() {
+        for t in u.args() {
+            if !neg_q_of(t)? {
+                return Ok(false);
+            }
+        }
+        return Ok(true);
+    }
+    neg_q_of(u)
+}
+
+/// `SomeNegTermQ[u]`.
+fn some_neg_term_q(u: &Basic) -> R<bool> {
+    if odd_power(u) {
+        return some_neg_term_q(&u.args()[0]);
+    }
+    if u.is_add() {
+        for t in u.args() {
+            if neg_q_of(t)? {
+                return Ok(true);
+            }
+        }
+        return Ok(false);
+    }
+    neg_q_of(u)
+}
+
+/// `TrigSquare[u]`: `a - a Sin[z]^2` as `a Cos[z]^2` (and `Cos` likewise).
+fn trig_square(u: &Basic) -> R<Option<Basic>> {
+    if !u.is_add() {
+        return Ok(None);
+    }
+    let square = |f: &Basic| -> Option<(Function, Basic)> {
+        if f.is_pow() && small_int(&f.args()[1]) == Some(2) {
+            if let Head::Function(g @ (Function::Sin | Function::Cos)) = f.args()[0].head() {
+                return Some((*g, f.args()[0].args()[0].clone()));
+            }
+        }
+        None
+    };
+    for (i, t) in u.args().iter().enumerate() {
+        let Some(found) = factors_of(t).iter().enumerate().find_map(|(j, f)| square(f).map(|s| (j, s))) else { continue };
+        let (j, (g, z)) = found;
+        let coef = mul(&factors_of(t).iter().enumerate().filter(|(k, _)| *k != j).map(|(_, f)| f.clone()).collect::<Vec<_>>())?;
+        let rest = add(&u.args().iter().enumerate().filter(|(k, _)| *k != i).map(|(_, f)| f.clone()).collect::<Vec<_>>())?;
+        if eq(&add(&[coef, rest.clone()])?, &Basic::zero())? {
+            let other = if g == Function::Sin { Function::Cos } else { Function::Sin };
+            let tr = sympy_extras_core::functions::apply_function(other, &[z])?;
+            return Ok(Some(mul(&[rest, pow(&tr, &int(2))?])?));
+        }
+        return Ok(None);
+    }
+    Ok(None)
+}
+
+fn nth_root(u: &Basic, n: i64) -> R<Basic> {
+    Ok(pow(u, &Basic::from_rational(sympy_extras_core::numbers::rat(1, n)))?)
+}
+
+/// Rubi's `Rt[u, n]`: the simplest `n`-th root of `u` (`RtAux` of
+/// `TogetherSimplify[u]`).
+fn rt_simplest(u: &Basic, n: i64) -> R<Basic> {
+    rt_aux(&together_simplify(&[u.clone()])?, n, 0)
+}
+
+fn rt_aux(u: &Basic, n: i64, depth: usize) -> R<Basic> {
+    if depth > 40 {
+        return nth_root(u, n);
+    }
+    let rec = |v: &Basic| rt_aux(v, n, depth + 1);
+    let both = |f: &Basic, g: &Basic| -> R<Basic> { Ok(mul(&[rec(f)?, rec(g)?])?) };
+    if u.is_pow() {
+        return Ok(pow(&u.args()[0], &div(&u.args()[1], &int(n))?)?);
+    }
+    if let Head::Function(Function::Exp) = u.head() {
+        return Ok(sympy_extras_core::functions::apply_function(Function::Exp, &[div(&u.args()[0], &int(n))?])?);
+    }
+    if u.is_mul() {
+        let gt0 = |f: &Basic| -> R<bool> { Ok(truth(&gt_q(&[f.clone(), Basic::zero()])?)) };
+        if let Some((f, r)) = split_product_by(u, &gt0)? {
+            return both(&f, &r);
+        }
+        let lt0 = |f: &Basic| -> R<bool> { Ok(truth(&lt_q(&[f.clone(), Basic::zero()])?)) };
+        if let Some((f, v)) = split_product_by(u, &lt0)? {
+            if !eq(&f, &int(-1))? {
+                return both(&neg(&f)?, &neg(&v)?);
+            }
+            if v.is_pow() && truth(&lt_q(&[v.args()[1].clone(), Basic::zero()])?) {
+                let w = neg(&pow(&v.args()[0], &neg(&v.args()[1])?)?)?;
+                return Ok(div(&Basic::one(), &rec(&w)?)?);
+            }
+            if v.is_mul() {
+                if split_product_by(&v, &sum_base_q)?.is_some() {
+                    let preds: [&dyn Fn(&Basic) -> R<bool>; 4] = [&all_neg_term_q, &neg_sum_base_q, &some_neg_term_q, &sum_base_q];
+                    for p in preds {
+                        if let Some((f1, r1)) = split_product_by(&v, p)? {
+                            return both(&neg(&f1)?, &r1);
+                        }
+                    }
+                }
+                if let Some((f1, r1)) = split_product_by(&v, &atom_base_q)? {
+                    return both(&neg(&f1)?, &r1);
+                }
+                return both(&neg(&first_arg(&v))?, &rest_args(&v)?);
+            }
+            if n % 2 != 0 {
+                return neg(&rec(&v)?);
+            }
+            return nth_root(u, n);
+        }
+        if let Some((f, r)) = split_product_by(u, &all_neg_term_q)? {
+            if split_product_by(&r, &sum_base_q)?.is_some() {
+                return both(&neg(&f)?, &neg(&r)?);
+            }
+        }
+        if let Some((f, r)) = split_product_by(u, &neg_sum_base_q)? {
+            if split_product_by(&r, &neg_sum_base_q)?.is_some() {
+                return both(&neg(&f)?, &neg(&r)?);
+            }
+        }
+        let fs: Vec<Basic> = u.args().iter().map(rec).collect::<R<_>>()?;
+        return Ok(mul(&fs)?);
+    }
+    if let Some(v) = trig_square(u)? {
+        return rec(&v);
+    }
+    if n % 2 != 0 && truth(&lt_q(&[u.clone(), Basic::zero()])?) {
+        return neg(&rec(&neg(u)?)?);
+    }
+    if let Some((a, b)) = complex_parts(u) {
+        if b != Basic::zero() {
+            let m = add(&[pow(&a, &int(2))?, pow(&b, &int(2))?])?;
+            let (p, q) = (div(&a, &m)?, div(&b, &m)?);
+            if !(is_integer(&a) && is_integer(&b)) && is_integer(&p) && is_integer(&q) {
+                let w = sub(&p, &mul(&[q, i_()])?)?;
+                return Ok(div(&Basic::one(), &rec(&w)?)?);
+            }
+            return nth_root(u, n);
+        }
+    }
+    if n % 2 != 0 && neg_q_of(u)? && truth(&pos_q(&[neg(u)?])?) {
+        return neg(&rec(&neg(u)?)?);
+    }
+    nth_root(u, n)
+}
+
+/// `{Numerator[Rt[u, n]], Denominator[Rt[u, n]]}`.
+fn rt_parts(u: &Basic, n: i64) -> R<(Basic, Basic)> {
+    Ok(as_numer_denom(&rt_simplest(u, n)?)?)
+}
+
+/// `(-1)^(p/q)`.
+fn minus_one_to(p: i64, q: i64) -> R<Basic> {
+    Ok(pow(&int(-1), &Basic::from_rational(sympy_extras_core::numbers::rat(p, q)))?)
+}
+
+/// `Sum[f[k], {k, 1, n}]`.
+fn sum_k(n: i64, f: impl Fn(i64) -> R<Basic>) -> R<Basic> {
+    if !(1..=1000).contains(&n) {
+        return Err(RubiError::Type("Sum of too many terms".into()));
+    }
+    let ts: Vec<Basic> = (1..=n).map(f).collect::<R<_>>()?;
+    Ok(add(&ts)?)
+}
+
+/// `ExpandBinomial[a, b, m, n, u, x]`: `u^m/(a + b u^n)` (`0 < m < n`) as a
+/// sum of terms `c/(r + s u^g)`.
+fn expand_binomial(a: &Basic, b: &Basic, m: i64, n: i64, u: &Basic, x: &Basic) -> R<Basic> {
+    let _ = x;
+    let g = gcd_i64(m, n);
+    let ng = n / g;
+    let ug = pow(u, &int(g))?;
+    let coprime = gcd_i64(m + g, n) == 1;
+    let an = mul(&[a.clone(), int(n)])?;
+    if ng % 2 != 0 && is_pos(&div(a, b)?)? {
+        let (r, s) = rt_parts(&div(a, b)?, ng)?;
+        let lead = mul(&[r.clone(), pow(&neg(&div(&r, &s)?)?, &int(m / g))?])?;
+        return sum_k(ng, |k| {
+            if coprime {
+                let num = mul(&[lead.clone(), minus_one_to(-2 * k * m, n)?])?;
+                let den = mul(&[an.clone(), add(&[r.clone(), mul(&[minus_one_to(2 * k * g, n)?, s.clone(), ug.clone()])?])?])?;
+                Ok(div(&num, &den)?)
+            } else {
+                let num = mul(&[lead.clone(), minus_one_to(2 * k * (m + g), n)?])?;
+                let den = mul(&[an.clone(), add(&[mul(&[minus_one_to(2 * k * g, n)?, r.clone()])?, mul(&[s.clone(), ug.clone()])?])?])?;
+                Ok(div(&num, &den)?)
+            }
+        });
+    }
+    let (r, s) = rt_parts(&neg(&div(a, b)?)?, ng)?;
+    if ng == 2 {
+        let two_b = mul(&[int(2), b.clone()])?;
+        let t1 = div(&s, &mul(&[two_b.clone(), add(&[r.clone(), mul(&[s.clone(), ug.clone()])?])?])?)?;
+        let t2 = div(&s, &mul(&[two_b, sub(&r, &mul(&[s.clone(), ug.clone()])?)?])?)?;
+        return Ok(sub(&t1, &t2)?);
+    }
+    let lead = mul(&[r.clone(), pow(&div(&r, &s)?, &int(m / g))?])?;
+    sum_k(ng, |k| {
+        if coprime {
+            let num = mul(&[lead.clone(), minus_one_to(-2 * k * m, n)?])?;
+            let den = mul(&[an.clone(), sub(&r, &mul(&[minus_one_to(2 * k * g, n)?, s.clone(), ug.clone()])?)?])?;
+            Ok(div(&num, &den)?)
+        } else {
+            let num = mul(&[lead.clone(), minus_one_to(2 * k * (m + g), n)?])?;
+            let den = mul(&[an.clone(), sub(&mul(&[minus_one_to(2 * k * g, n)?, r.clone()])?, &mul(&[s.clone(), ug.clone()])?)?])?;
+            Ok(div(&num, &den)?)
+        }
+    })
+}
+
+fn gcd_i64(a: i64, b: i64) -> i64 {
+    let (mut a, mut b) = (a.abs(), b.abs());
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}
+
+// ── ExpandIntegrand ────────────────────────────────────────────────────────
+
+fn ei2(u: &Basic, x: &Basic) -> R<Basic> {
+    expand_integrand(&[u.clone(), x.clone()])
+}
+
+fn ei3(u: &Basic, v: &Basic, x: &Basic) -> R<Basic> {
+    expand_integrand(&[u.clone(), v.clone(), x.clone()])
+}
+
+/// Rubi's `ExpandIntegrand[u, x]`: `u` expanded into a sum of terms the
+/// rules integrate (binomials, partial fractions, roots of binomials and
+/// trinomials, ...); `ExpandIntegrand[u, v, x]`: `u` distributed over the
+/// expansion of `v`. All of Rubi's clauses, in Rubi's order (the first
+/// clause that applies wins).
+pub fn expand_integrand(a: &[Basic]) -> R<Basic> {
+    struct Depth;
+    impl Drop for Depth {
+        fn drop(&mut self) {
+            EXPAND_DEPTH.with(|d| d.set(d.get() - 1));
+        }
+    }
+    let depth = EXPAND_DEPTH.with(|d| {
+        let v = d.get() + 1;
+        d.set(v);
+        v
+    });
+    let _depth = Depth;
+    sympy_extras_core::timeout::check()?;
+    match a.len() {
+        3 if depth > EXPAND_MAX_DEPTH => Ok(mul(&[a[0].clone(), a[1].clone()])?),
+        2 if depth > EXPAND_MAX_DEPTH => Ok(a[0].clone()),
+        3 => expand_integrand3(&a[0], &a[1], &a[2]),
+        2 => expand_integrand2(&a[0], &a[1]),
+        n => Err(RubiError::Type(format!("ExpandIntegrand with {n} arguments"))),
+    }
+}
+
+/// `ExpandIntegrand[u, v, x]`.
+fn expand_integrand3(u: &Basic, v: &Basic, x: &Basic) -> R<Basic> {
+    use crate::rule::pat::{call, dot, lit};
+    let xl = || lit(x.clone());
+    // ExpandIntegrand[(a. + b.*Log[c.*x^n.])^p., x^m.*(d + e.*x^r.)^q., x]
+    if let Ok(subject) = crate::expr::to_expr(&list(vec![u.clone(), v.clone()])) {
+        let log = call("Log", vec![times_(vec![o1("c"), pw_(xl(), o1("n"))])]);
+        let pat = call(
+            "List",
+            vec![
+                pw_(plus_(vec![o0("a"), times_(vec![o1("b"), log])]), o1("p")),
+                times_(vec![pw_(xl(), o1("m")), pw_(plus_(vec![dot("d"), times_(vec![o1("e"), pw_(xl(), o1("r"))])]), o1("q"))]),
+            ],
+        );
+        if let Some(b) = clause_match(&subject, x, pat, |b| {
+            Ok(b.free(&["a", "b", "c", "d", "e", "n"])? && b.igt("p", 0)? && b.igt("r", 0)? && b.ilt("m", 0)? && b.ilt("q", 0)? && b.eq("r", 1)?)
+        }) {
+            let b = Bound { b: &b, x };
+            let log = sympy_extras_core::functions::apply_function(Function::Log, &[mul(&[b.g("c")?, pw(x.clone(), b.g("n")?)?])?])?;
+            let lu = pw(add(&[b.g("a")?, mul(&[b.g("b")?, log])?])?, b.g("p")?)?;
+            let w = mul(&[pw(x.clone(), b.g("m")?)?, pw(add(&[b.g("d")?, mul(&[b.g("e")?, pw(x.clone(), b.g("r")?)?])?])?, b.g("q")?)?])?;
+            return distribute_over_terms(&lu, &collect_recip_terms(&ei2(&w, x)?, x)?, x);
+        }
+    }
+    distribute_over_terms(u, &ei2(v, x)?, x)
+}
+
+/// The reciprocal pairs of `F[u]*G[u] === 1` (Mathematica's automatic
+/// simplification of products of trig and hyperbolic functions).
+fn reciprocal_heads(f: &Basic, g: &Basic) -> bool {
+    const PAIRS: &[(&str, &str)] = &[("Sin", "Csc"), ("Cos", "Sec"), ("Tan", "Cot"), ("Sinh", "Csch"), ("Cosh", "Sech"), ("Tanh", "Coth")];
+    let name = |h: &Basic| match h.head() {
+        Head::Symbol(s) => Some(s.name.to_string()),
+        _ => None,
+    };
+    let (Some(f), Some(g)) = (name(f), name(g)) else { return false };
+    PAIRS.iter().any(|(p, q)| (f == *p && g == *q) || (f == *q && g == *p))
+}
+
+/// `ExpandIntegrand[u, x]`, Rubi's 43 clauses.
+fn expand_integrand2(u: &Basic, x: &Basic) -> R<Basic> {
+    use crate::rule::pat::{call, dot, lit, wild_head};
+    let pint = crate::rule::pat::int;
+    // u^p. /; SumQ[u] && IGtQ[p, 0]
+    if u.is_add() {
+        return expand_cleanup(u, x);
+    }
+    if u.is_pow() && u.args()[0].is_add() && small_int(&u.args()[1]).is_some_and(|p| p > 0) {
+        return expand_cleanup(&expand_in(u, x)?, x);
+    }
+    let Ok(subject) = crate::expr::to_expr(u) else { return expand_integrand_last(u, x) };
+    let s = &subject;
+    let xl = || lit(x.clone());
+    let g = |b: &Bound, n: &str| b.g(n);
+    let ux = |e: Basic| ei2(&e, x);
+    // (a + b.*x)^m. with a plain (`a_`) or optional (`a_.`) constant term
+    let lin = |a: omnimatch::Expr, b: &str| plus_(vec![a, times_(vec![o1(b), xl()])]);
+    let recip = |e: omnimatch::Expr| pw_(e, pint(-1));
+    macro_rules! clause {
+        ($pat:expr, |$b:ident| $cond:expr, $rhs:expr) => {
+            if let Some(binds) = clause_match(s, x, $pat, |$b: &Bound| $cond) {
+                let $b = Bound { b: &binds, x };
+                return $rhs;
+            }
+        };
+    }
+
+    // (a + b.*x^n)^p. -> x^(n*p)*(b + a*x^-n)^p /; IntegerQ[p] && ILtQ[n, 0]
+    clause!(pw_(plus_(vec![dot("a"), times_(vec![o1("b"), pw_(xl(), dot("n"))])]), o1("p")), |b| Ok(b.integer("p")? && b.ilt("n", 0)?), {
+        let (n, p) = (g(&b, "n")?, g(&b, "p")?);
+        let w = mul(&[pw(x.clone(), mul(&[n.clone(), p.clone()])?)?, pw(add(&[g(&b, "b")?, mul(&[g(&b, "a")?, pw(x.clone(), neg(&n)?)?])?])?, p)?])?;
+        ux(w)
+    });
+    // x^m.*(a + b.*x^n)^p. -> x^(m + n*p)*(b + a*x^-n)^p
+    clause!(
+        times_(vec![pw_(xl(), o1("m")), pw_(plus_(vec![dot("a"), times_(vec![o1("b"), pw_(xl(), dot("n"))])]), o1("p"))]),
+        |b| Ok(b.integer("p")? && b.ilt("n", 0)?),
+        {
+            let (m, n, p) = (g(&b, "m")?, g(&b, "n")?, g(&b, "p")?);
+            let e = add(&[m, mul(&[n.clone(), p.clone()])?])?;
+            ux(mul(&[pw(x.clone(), e)?, pw(add(&[g(&b, "b")?, mul(&[g(&b, "a")?, pw(x.clone(), neg(&n)?)?])?])?, p)?])?)
+        }
+    );
+    // Px.*x^m*(b.*x^n. + c.*x^n1)^p. -> Px*x^(m + n*p)*(b + c*x)^p
+    let bc_sum = || plus_(vec![times_(vec![o1("b"), pw_(xl(), o1("n"))]), times_(vec![o1("c"), pw_(xl(), dot("n1"))])]);
+    let bc_cond = |b: &Bound| -> R<bool> {
+        Ok(b.free(&["b", "c"])?
+            && truth(&poly_q(&[g(b, "Px")?, x.clone()])?)
+            && b.igt("n", 0)?
+            && eq(&g(b, "n1")?, &add(&[g(b, "n")?, Basic::one()])?)?
+            && b.integer("p")?)
+    };
+    clause!(times_(vec![o1("Px"), pw_(xl(), dot("m")), pw_(bc_sum(), o1("p"))]), |b| Ok(b.free(&["m"])? && bc_cond(&b)?), {
+        let (n, p) = (g(&b, "n")?, g(&b, "p")?);
+        let e = add(&[g(&b, "m")?, mul(&[n, p.clone()])?])?;
+        ux(mul(&[g(&b, "Px")?, pw(x.clone(), e)?, pw(lin_of(&g(&b, "b")?, &g(&b, "c")?, x)?, p)?])?)
+    });
+    // Px.*(b.*x^n. + c.*x^n1)^p. -> Px*x^(n*p)*(b + c*x)^p
+    clause!(times_(vec![o1("Px"), pw_(bc_sum(), o1("p"))]), |b| bc_cond(&b), {
+        let (n, p) = (g(&b, "n")?, g(&b, "p")?);
+        ux(mul(&[g(&b, "Px")?, pw(x.clone(), mul(&[n, p.clone()])?)?, pw(lin_of(&g(&b, "b")?, &g(&b, "c")?, x)?, p)?])?)
+    });
+    // (a. + b.*F^u)^p.*(c. + d.*F^v)^q. -> ExpandIntegrand[(a + b x^Numerator[k])^p (c + d x^Denominator[k])^q] /. x -> F^(v/Denominator[k])
+    {
+        let k_of = |b: &Bound| -> R<Basic> { simplify_small(&div(&g(b, "u")?, &g(b, "v")?)?) };
+        clause!(
+            times_(vec![
+                pw_(plus_(vec![o0("a"), times_(vec![o1("b"), pw_(dot("F"), dot("u"))])]), o1("p")),
+                pw_(plus_(vec![o0("c"), times_(vec![o1("d"), pw_(dot("F"), dot("v"))])]), o1("q")),
+            ]),
+            |b| Ok(b.free(&["F", "a", "b", "c", "d"])? && b.integer("p")? && b.integer("q")? && rational(&k_of(&b)?).is_some()),
+            {
+                let (kn, kd) = as_numer_denom(&k_of(&b)?)?;
+                let w = mul(&[
+                    pw(add(&[g(&b, "a")?, mul(&[g(&b, "b")?, pw(x.clone(), kn)?])?])?, g(&b, "p")?)?,
+                    pw(add(&[g(&b, "c")?, mul(&[g(&b, "d")?, pw(x.clone(), kd.clone())?])?])?, g(&b, "q")?)?,
+                ])?;
+                let to = pw(g(&b, "F")?, div(&g(&b, "v")?, &kd)?)?;
+                replace_all(&ux(w)?, vec![(x.clone(), to)])
+            }
+        );
+    }
+    // the exponential F^(e.*(c. + d.*x)^n.)
+    let fexp = |e: &str| pw_(dot("F"), times_(vec![o1(e), pw_(lin(o0("c"), "d"), o1("n"))]));
+    let fexp_of = |b: &Bound, e: &str| -> R<Basic> { pw(g(b, "F")?, mul(&[g(b, e)?, pw(lin_of(&g(b, "c")?, &g(b, "d")?, x)?, g(b, "n")?)?])?) };
+    // (a. + b.*x)^m.*F^(e.*(c. + d.*x)^n.)/(g. + h.*x)
+    clause!(
+        times_(vec![pw_(lin(o0("a"), "b"), o1("m")), fexp("e"), recip(lin(o0("g"), "h"))]),
+        |b| Ok(b.free(&["F", "a", "b", "c", "d", "e", "g", "h"])? && b.igt("m", 0)? && eq(&sub(&mul(&[g(&b, "b")?, g(&b, "c")?])?, &mul(&[g(&b, "a")?, g(&b, "d")?])?)?, &Basic::zero())?),
+        {
+            let (aa, bb, gg, hh) = (g(&b, "a")?, g(&b, "b")?, g(&b, "g")?, g(&b, "h")?);
+            let m = b.int_of("m")?.expect("an integer");
+            let tmp = sub(&mul(&[aa.clone(), hh.clone()])?, &mul(&[bb.clone(), gg.clone()])?)?;
+            let f = fexp_of(&b, "e")?;
+            let first = mul(&[simplify_term(&div(&pw(tmp.clone(), int(m))?, &pw(hh.clone(), int(m))?)?, x)?, f.clone(), pw(lin_of(&gg, &hh, x)?, int(-1))?])?;
+            let rest = sum_k(m, |k| {
+                let c = simplify_term(&div(&mul(&[bb.clone(), pw(tmp.clone(), int(k - 1))?])?, &pw(hh.clone(), int(k))?)?, x)?;
+                Ok(mul(&[c, f.clone(), pw(lin_of(&aa, &bb, x)?, int(m - k))?])?)
+            })?;
+            Ok(add(&[first, rest])?)
+        }
+    );
+    // x^m.*(e + f.*x)^p.*F^(b.*(c. + d.*x)^n.) and F^(a. + b.*(c. + d.*x)^n.)
+    for with_a in [false, true] {
+        let ex = if with_a {
+            pw_(dot("F"), plus_(vec![o0("a"), times_(vec![o1("b"), pw_(lin(o0("c"), "d"), o1("n"))])]))
+        } else {
+            fexp("b")
+        };
+        let mut vars = vec!["F", "b", "c", "d", "e", "f", "m", "n", "p"];
+        if with_a {
+            vars.push("a");
+        }
+        clause!(times_(vec![pw_(xl(), o1("m")), pw_(lin(dot("e"), "f"), o1("p")), ex]), |b| b.free(&vars), {
+            let ff = pw(g(&b, "F")?, add(&[if with_a { g(&b, "a")? } else { Basic::zero() }, mul(&[g(&b, "b")?, pw(lin_of(&g(&b, "c")?, &g(&b, "d")?, x)?, g(&b, "n")?)?])?])?)?;
+            let (e, f) = (g(&b, "e")?, g(&b, "f")?);
+            let ep = pw(lin_of(&e, &f, x)?, g(&b, "p")?)?;
+            let xm = pw(x.clone(), g(&b, "m")?)?;
+            let (m, p) = (b.int_of("m")?, b.int_of("p")?);
+            let de_cf = sub(&mul(&[g(&b, "d")?, e.clone()])?, &mul(&[g(&b, "c")?, f.clone()])?)?;
+            if m.is_some_and(|m| m > 0) && p.is_some_and(|p| p > 0) && m <= p && (b.eq("n", 1)? || eq(&de_cf, &Basic::zero())?) {
+                return expand_linear_product(&[mul(&[ep, ff])?, xm, e, f, x.clone()]);
+            }
+            if p.is_some_and(|p| p > 0) {
+                return distribute_plus(&mul(&[xm, ff, expand_in(&ep, x)?])?);
+            }
+            ei3(&ff, &mul(&[xm, ep])?, x)
+        });
+    }
+    // u.*(a + b.*F^v)^m.*(c + d.*F^v)^n -> u*(ExpandIntegrand[(a + b x)^m (c + d x)^n] /. x -> F^v) /; SumQ
+    {
+        let w_cell: std::cell::RefCell<Option<Basic>> = std::cell::RefCell::new(None);
+        clause!(
+            times_(vec![
+                o1("u"),
+                pw_(plus_(vec![dot("a"), times_(vec![o1("b"), pw_(dot("F"), dot("v"))])]), o1("m")),
+                pw_(plus_(vec![dot("c"), times_(vec![o1("d"), pw_(dot("F"), dot("v"))])]), dot("n")),
+            ]),
+            |b| {
+                if !(b.free(&["F", "a", "b", "c", "d"])? && b.integer("m")? && b.ilt("n", 0)?) {
+                    return Ok(false);
+                }
+                let w = mul(&[pw(lin_of(&g(&b, "a")?, &g(&b, "b")?, x)?, g(&b, "m")?)?, pw(lin_of(&g(&b, "c")?, &g(&b, "d")?, x)?, g(&b, "n")?)?])?;
+                let w = replace_all(&ux(w)?, vec![(x.clone(), pw(g(&b, "F")?, g(&b, "v")?)?)])?;
+                let ok = w.is_add();
+                *w_cell.borrow_mut() = Some(w);
+                Ok(ok)
+            },
+            {
+                let w = w_cell.borrow_mut().take().expect("the expansion");
+                times_each(&w, &g(&b, "u")?)
+            }
+        );
+    }
+    // u*(a. + b.*x)^m.*F^(e.*(c. + d.*x)^n.) -> Distribute[F^(...)*ExpandIntegrand[u (a + b x)^m]] /; SumQ
+    {
+        let v_cell: std::cell::RefCell<Option<Basic>> = std::cell::RefCell::new(None);
+        clause!(
+            times_(vec![dot("u"), pw_(lin(o0("a"), "b"), o1("m")), fexp("e")]),
+            |b| {
+                if !(b.free(&["F", "a", "b", "c", "d", "e", "m", "n"])? && b.poly("u")?) {
+                    return Ok(false);
+                }
+                let v = ux(mul(&[g(&b, "u")?, pw(lin_of(&g(&b, "a")?, &g(&b, "b")?, x)?, g(&b, "m")?)?])?)?;
+                let ok = v.is_add();
+                *v_cell.borrow_mut() = Some(v);
+                Ok(ok)
+            },
+            {
+                let v = v_cell.borrow_mut().take().expect("the expansion");
+                distribute_plus(&mul(&[fexp_of(&b, "e")?, v])?)
+            }
+        );
+    }
+    // u*(a. + b.*x)^m.*Log[c.*(d. + e.*x^n.)^p.] -> ExpandIntegrand[Log[...], u (a + b x)^m]
+    clause!(
+        times_(vec![
+            dot("u"),
+            pw_(lin(o0("a"), "b"), o1("m")),
+            call("Log", vec![times_(vec![o1("c"), pw_(plus_(vec![o0("d"), times_(vec![o1("e"), pw_(xl(), o1("n"))])]), o1("p"))])]),
+        ]),
+        |b| Ok(b.free(&["a", "b", "c", "d", "e", "m", "n", "p"])? && b.poly("u")?),
+        {
+            let inner = mul(&[g(&b, "c")?, pw(add(&[g(&b, "d")?, mul(&[g(&b, "e")?, pw(x.clone(), g(&b, "n")?)?])?])?, g(&b, "p")?)?])?;
+            let log = sympy_extras_core::functions::apply_function(Function::Log, &[inner])?;
+            ei3(&log, &mul(&[g(&b, "u")?, pw(lin_of(&g(&b, "a")?, &g(&b, "b")?, x)?, g(&b, "m")?)?])?, x)
+        }
+    );
+    // u*F^(e.*(c. + d.*x)^n.)
+    clause!(times_(vec![dot("u"), fexp("e")]), |b| Ok(b.free(&["F", "c", "d", "e", "n"])? && b.poly("u")?), {
+        let f = fexp_of(&b, "e")?;
+        if b.eq("n", 1)? {
+            ei3(&f, &g(&b, "u")?, x)
+        } else {
+            expand_linear_product(&[f, g(&b, "u")?, g(&b, "c")?, g(&b, "d")?, x.clone()])
+        }
+    });
+    // F[u]^m.*(a + b.*G[u])^n. -> ExpandIntegrand[(a + b x)^n/x^m] /. x -> G[u] /; F[u]*G[u] === 1
+    clause!(
+        times_(vec![pw_(wild_head("F", vec![dot("u")]), o1("m")), pw_(plus_(vec![dot("a"), times_(vec![o1("b"), wild_head("G", vec![dot("u")])])]), o1("n"))]),
+        |b| Ok(b.free(&["a", "b"])? && b.integer("m")? && b.integer("n")? && reciprocal_heads(&g(&b, "F")?, &g(&b, "G")?)),
+        {
+            let w = mul(&[pw(lin_of(&g(&b, "a")?, &g(&b, "b")?, x)?, g(&b, "n")?)?, pw(x.clone(), neg(&g(&b, "m")?)?)?])?;
+            let gu = apply_head(&g(&b, "G")?, vec![g(&b, "u")?])?;
+            replace_all(&ux(w)?, vec![(x.clone(), gu)])
+        }
+    );
+    // u*(a. + b.*Log[c.*(d.*(e. + f.*x)^p.)^q.])^n
+    clause!(
+        times_(vec![
+            dot("u"),
+            pw_(
+                plus_(vec![
+                    o0("a"),
+                    times_(vec![o1("b"), call("Log", vec![times_(vec![o1("c"), pw_(times_(vec![o1("d"), pw_(lin(o0("e"), "f"), o1("p"))]), o1("q"))])])]),
+                ]),
+                dot("n")
+            ),
+        ]),
+        |b| Ok(b.free(&["a", "b", "c", "d", "e", "f", "n", "p", "q"])? && b.poly("u")?),
+        {
+            let (e, f) = (g(&b, "e")?, g(&b, "f")?);
+            let inner = mul(&[g(&b, "c")?, pw(mul(&[g(&b, "d")?, pw(lin_of(&e, &f, x)?, g(&b, "p")?)?])?, g(&b, "q")?)?])?;
+            let log = sympy_extras_core::functions::apply_function(Function::Log, &[inner])?;
+            let v = pw(add(&[g(&b, "a")?, mul(&[g(&b, "b")?, log])?])?, g(&b, "n")?)?;
+            expand_linear_product(&[v, g(&b, "u")?, e, f, x.clone()])
+        }
+    );
+    // u*(a. + b.*F[c. + d.*x])^n with F an inverse sine or cosine
+    clause!(
+        times_(vec![dot("u"), pw_(plus_(vec![o0("a"), times_(vec![o1("b"), wild_head("F", vec![lin(o0("c"), "d")])])]), dot("n"))]),
+        |b| {
+            let inverse = matches!(g(&b, "F")?.head(), Head::Symbol(s) if ["ArcSin", "ArcCos", "ArcSinh", "ArcCosh"].contains(&s.name.as_ref()));
+            Ok(inverse && b.free(&["a", "b", "c", "d", "n"])? && b.poly("u")?)
+        },
+        {
+            let (c, d) = (g(&b, "c")?, g(&b, "d")?);
+            let fv = apply_head(&g(&b, "F")?, vec![lin_of(&c, &d, x)?])?;
+            let v = pw(add(&[g(&b, "a")?, mul(&[g(&b, "b")?, fv])?])?, g(&b, "n")?)?;
+            expand_linear_product(&[v, g(&b, "u")?, c, d, x.clone()])
+        }
+    );
+    // u./(a.*x^n + b.*Sqrt[c + d.*x^j]) -> u*(a x^n - b Sqrt[c + d x^(2n)])/(-b^2 c + (a^2 - b^2 d) x^(2n))
+    clause!(
+        times_(vec![
+            o1("u"),
+            recip(plus_(vec![
+                times_(vec![o1("a"), pw_(xl(), dot("n"))]),
+                times_(vec![o1("b"), pw_(plus_(vec![dot("c"), times_(vec![o1("d"), pw_(xl(), dot("j"))])]), lit(half()))]),
+            ])),
+        ]),
+        |b| Ok(b.free(&["a", "b", "c", "d", "n"])? && eq(&g(&b, "j")?, &mul(&[int(2), g(&b, "n")?])?)?),
+        {
+            let (aa, bb, c, d, n) = (g(&b, "a")?, g(&b, "b")?, g(&b, "c")?, g(&b, "d")?, g(&b, "n")?);
+            let x2n = pw(x.clone(), mul(&[int(2), n.clone()])?)?;
+            let root = pw(add(&[c.clone(), mul(&[d.clone(), x2n.clone()])?])?, half())?;
+            let num = sub(&mul(&[aa.clone(), pw(x.clone(), n)?])?, &mul(&[bb.clone(), root])?)?;
+            let b2 = pw(bb, int(2))?;
+            let den = add(&[neg(&mul(&[b2.clone(), c])?)?, mul(&[sub(&pw(aa, int(2))?, &mul(&[b2, d])?)?, x2n])?])?;
+            ux(div(&mul(&[g(&b, "u")?, num])?, &den)?)
+        }
+    );
+    // (a + b.*x)^m/(c + d.*x) with m a positive integer
+    clause!(
+        times_(vec![pw_(lin(dot("a"), "b"), dot("m")), recip(lin(dot("c"), "d"))]),
+        |b| Ok(b.free(&["a", "b", "c", "d"])? && b.igt("m", 0)?),
+        {
+            let (aa, bb, c, d) = (g(&b, "a")?, g(&b, "b")?, g(&b, "c")?, g(&b, "d")?);
+            if [&aa, &bb, &c, &d].iter().all(|e| rational(e).is_some()) {
+                return expand_expression(&[u.clone(), x.clone()]);
+            }
+            let m = b.int_of("m")?.expect("an integer");
+            let tmp = sub(&mul(&[aa.clone(), d.clone()])?, &mul(&[bb.clone(), c.clone()])?)?;
+            let first = div(&simplify_term(&div(&pw(tmp.clone(), int(m))?, &pw(d.clone(), int(m))?)?, x)?, &lin_of(&c, &d, x)?)?;
+            let rest = sum_k(m, |k| {
+                let co = simplify_term(&div(&mul(&[bb.clone(), pw(tmp.clone(), int(k - 1))?])?, &pw(d.clone(), int(k))?)?, x)?;
+                Ok(mul(&[co, pw(lin_of(&aa, &bb, x)?, int(m - k))?])?)
+            })?;
+            Ok(add(&[first, rest])?)
+        }
+    );
+    // (a + b.*x)^m.*(A + B.*x)/(c + d.*x) with m a positive integer
+    clause!(
+        times_(vec![pw_(lin(dot("a"), "b"), o1("m")), lin(dot("A"), "B"), recip(lin(dot("c"), "d"))]),
+        |b| Ok(b.free(&["a", "b", "c", "d", "A", "B"])? && b.igt("m", 0)?),
+        {
+            let (aa, bb, c, d, a2, b2) = (g(&b, "a")?, g(&b, "b")?, g(&b, "c")?, g(&b, "d")?, g(&b, "A")?, g(&b, "B")?);
+            if [&aa, &bb, &c, &d, &a2, &b2].iter().all(|e| rational(e).is_some()) {
+                return expand_expression(&[u.clone(), x.clone()]);
+            }
+            let m = g(&b, "m")?;
+            let tmp1 = div(&sub(&mul(&[a2, d.clone()])?, &mul(&[b2.clone(), c.clone()])?)?, &d)?;
+            let tmp2 = ux(div(&pw(lin_of(&aa, &bb, x)?, m.clone())?, &lin_of(&c, &d, x)?)?)?;
+            let tmp2 = if tmp2.is_add() {
+                let ts: Vec<Basic> = tmp2.args().iter().map(|t| simplify_term(&mul(&[tmp1.clone(), t.clone()])?, x)).collect::<R<_>>()?;
+                add(&ts)?
+            } else {
+                simplify_term(&mul(&[tmp1, tmp2])?, x)?
+            };
+            Ok(add(&[mul(&[simplify_term(&div(&b2, &d)?, x)?, pw(lin_of(&aa, &bb, x)?, m)?])?, tmp2])?)
+        }
+    );
+    // u*(a + b.*x)^m.*(c + d.*x)^n. -> ExpandIntegrand[(c + d x)^n, u (a + b x)^m] /; m not an integer, n - m a positive integer
+    clause!(
+        times_(vec![dot("u"), pw_(lin(dot("a"), "b"), o1("m")), pw_(lin(dot("c"), "d"), o1("n"))]),
+        |b| Ok(b.free(&["a", "b", "c", "d", "m", "n"])? && b.poly("u")? && !b.integer("m")? && small_int(&sub(&g(&b, "n")?, &g(&b, "m")?)?).is_some_and(|k| k > 0)),
+        {
+            let w = mul(&[g(&b, "u")?, pw(lin_of(&g(&b, "a")?, &g(&b, "b")?, x)?, g(&b, "m")?)?])?;
+            ei3(&pw(lin_of(&g(&b, "c")?, &g(&b, "d")?, x)?, g(&b, "n")?)?, &w, x)
+        }
+    );
+    // u*(a + b.*x)^m. with u a polynomial: in powers of a + b x, or expanded
+    clause!(
+        times_(vec![dot("u"), pw_(lin(dot("a"), "b"), o1("m"))]),
+        |b| {
+            if !(b.free(&["a", "b", "m"])? && b.poly("u")?) {
+                return Ok(false);
+            }
+            if !b.igt("m", 0)? {
+                return Ok(true);
+            }
+            // Not[MatchQ[u, w_.*(c_ + d_.*x)^p_ /; FreeQ[{c, d}, x] && IntegerQ[p] && p > m]]
+            let m = g(&b, "m")?;
+            let higher = match_q(&g(&b, "u")?, || times_(vec![o1("w"), pw_(lin(dot("c"), "d"), dot("p"))]), |bb| {
+                let bb = Bound { b: bb, x };
+                Ok(bb.free(&["c", "d"])? && bb.integer("p")? && truth(&gt_q(&[bb.g("p")?, m.clone()])?))
+            })?;
+            Ok(!truth(&higher))
+        },
+        {
+            let (aa, bb, m, uu) = (g(&b, "a")?, g(&b, "b")?, g(&b, "m")?, g(&b, "u")?);
+            let am = pw(lin_of(&aa, &bb, x)?, m.clone())?;
+            let sum1 = expand_linear_product(&[am.clone(), uu.clone(), aa, bb, x.clone()])?;
+            let mi = small_int(&m);
+            if mi.is_none() || (mi.is_some_and(|m| m > 2) && truth(&linear_q(&[uu.clone(), x.clone()])?)) {
+                return Ok(sum1);
+            }
+            let m = mi.expect("an integer");
+            let sum2 = expand_expression(&[mul(&[uu.clone(), am])?, x.clone()])?;
+            if !sum2.is_add() {
+                return Ok(sum1);
+            }
+            let (l1, l2) = (leaf_count_of(&sum1), leaf_count_of(&sum2));
+            if m > 0 {
+                let deg = small_int(&exponent(&[uu, x.clone()])?).unwrap_or(0);
+                let shorter = (sum2.args().len() as i64) <= deg + 2 || 3 * l2 <= 2 * l1;
+                return Ok(if shorter { sum2 } else { sum1 });
+            }
+            Ok(if l2 <= l1 + 2 { sum2 } else { sum1 })
+        }
+    );
+    // u*v^n*(a + b.*x)^m with n a negative integer and m a fraction < -1
+    let uvm = || times_(vec![dot("u"), pw_(dot("v"), dot("n")), pw_(lin(dot("a"), "b"), dot("m"))]);
+    let deg = |e: &Basic| -> R<i64> { Ok(small_int(&exponent(&[e.clone(), x.clone()])?).unwrap_or(0)) };
+    clause!(
+        uvm(),
+        |b| {
+            if !(b.free(&["a", "b", "m"])? && b.ilt("n", 0)? && !b.integer("m")? && b.poly("u")? && b.poly("v")?) {
+                return Ok(false);
+            }
+            let m = g(&b, "m")?;
+            if !(rational(&m).is_some() && truth(&lt_q(&[m.clone(), int(-1)])?)) {
+                return Ok(false);
+            }
+            let ip = small_int(&int_part(&[m])?).unwrap_or(0);
+            let n = b.int_of("n")?.expect("an integer");
+            Ok(deg(&g(&b, "u")?)? >= -(n + ip) * deg(&g(&b, "v")?)?)
+        },
+        {
+            let (aa, bb, m, n, v) = (g(&b, "a")?, g(&b, "b")?, g(&b, "m")?, g(&b, "n")?, g(&b, "v")?);
+            let lin_ab = lin_of(&aa, &bb, x)?;
+            let divisor = mul(&[pw(v.clone(), neg(&n)?)?, pw(lin_ab.clone(), neg(&int_part(&[m.clone()])?)?)?])?;
+            let (q, r) = poly_div(&g(&b, "u")?, &divisor, x)?;
+            let t1 = ux(mul(&[q, pw(lin_ab.clone(), frac_part(&[m.clone()])?)?])?)?;
+            let t2 = ux(mul(&[r, pw(v, n)?, pw(lin_ab, m)?])?)?;
+            Ok(add(&[t1, t2])?)
+        }
+    );
+    clause!(
+        uvm(),
+        |b| {
+            if !(b.free(&["a", "b", "m"])? && b.ilt("n", 0)? && !b.integer("m")? && b.poly("u")? && b.poly("v")?) {
+                return Ok(false);
+            }
+            let n = b.int_of("n")?.expect("an integer");
+            Ok(deg(&g(&b, "u")?)? >= -n * deg(&g(&b, "v")?)?)
+        },
+        {
+            let (m, n, v) = (g(&b, "m")?, g(&b, "n")?, g(&b, "v")?);
+            let lin_ab = lin_of(&g(&b, "a")?, &g(&b, "b")?, x)?;
+            let (q, r) = poly_div(&g(&b, "u")?, &pw(v.clone(), neg(&n)?)?, x)?;
+            let t1 = ux(mul(&[q, pw(lin_ab.clone(), m.clone())?])?)?;
+            let t2 = ux(mul(&[r, pw(v, n)?, pw(lin_ab, m)?])?)?;
+            Ok(add(&[t1, t2])?)
+        }
+    );
+    // 1/(a + b.*u^n) with n/2 a positive integer: two terms over r -+ s u^(n/2)
+    let binom = |a: omnimatch::Expr, n: &str| plus_(vec![a, times_(vec![o1("b"), pw_(dot("u"), dot(n))])]);
+    clause!(recip(binom(dot("a"), "n")), |b| Ok(b.free(&["a", "b"])? && small_int(&div(&g(&b, "n")?, &int(2))?).is_some_and(|k| k > 0)), {
+        let (aa, bb, uu) = (g(&b, "a")?, g(&b, "b")?, g(&b, "u")?);
+        let (r, s) = rt_parts(&neg(&div(&aa, &bb)?)?, 2)?;
+        let un = pw(uu, div(&g(&b, "n")?, &int(2))?)?;
+        let su = mul(&[s, un])?;
+        let two_a = mul(&[int(2), aa])?;
+        let t1 = div(&r, &mul(&[two_a.clone(), sub(&r, &su)?])?)?;
+        let t2 = div(&r, &mul(&[two_a, add(&[r.clone(), su])?])?)?;
+        Ok(add(&[t1, t2])?)
+    });
+    // (c + d.*u^n)/(a + b.*u^n2) with n2 = 2 n
+    clause!(
+        times_(vec![plus_(vec![dot("c"), times_(vec![o1("d"), pw_(dot("u"), dot("n"))])]), recip(binom(dot("a"), "n2"))]),
+        |b| Ok(b.free(&["a", "b", "c", "d"])? && b.igt("n", 0)? && eq(&g(&b, "n2")?, &mul(&[int(2), g(&b, "n")?])?)?),
+        {
+            let (aa, bb, c, d) = (g(&b, "a")?, g(&b, "b")?, g(&b, "c")?, g(&b, "d")?);
+            let (r, s) = rt_parts(&neg(&div(&aa, &bb)?)?, 2)?;
+            let su = mul(&[s.clone(), pw(g(&b, "u")?, g(&b, "n")?)?])?;
+            let two_br = mul(&[int(2), bb, r.clone()])?;
+            let dr = mul(&[d, r.clone()])?;
+            let cs = mul(&[c, s.clone()])?;
+            let t1 = neg(&div(&mul(&[s.clone(), add(&[dr.clone(), cs.clone()])?])?, &mul(&[two_br.clone(), sub(&r, &su)?])?)?)?;
+            let t2 = div(&mul(&[s, sub(&dr, &cs)?])?, &mul(&[two_br, add(&[r, su])?])?)?;
+            Ok(add(&[t1, t2])?)
+        }
+    );
+    // (a + b.*u)^m*(c. + d.*u) with m a negative integer
+    clause!(
+        times_(vec![pw_(plus_(vec![dot("a"), times_(vec![o1("b"), dot("u")])]), dot("m")), plus_(vec![o0("c"), times_(vec![o1("d"), dot("u")])])]),
+        |b| Ok(b.free(&["a", "b", "c", "d"])? && b.ilt("m", 0)?),
+        {
+            let (aa, bb, c, d, m) = (g(&b, "a")?, g(&b, "b")?, g(&b, "c")?, g(&b, "d")?, g(&b, "m")?);
+            let base = add(&[aa.clone(), mul(&[bb.clone(), g(&b, "u")?])?])?;
+            let t1 = mul(&[div(&d, &bb)?, pw(base.clone(), add(&[m.clone(), Basic::one()])?)?])?;
+            let t2 = mul(&[div(&sub(&mul(&[bb.clone(), c])?, &mul(&[aa, d])?)?, &bb)?, pw(base, m)?])?;
+            Ok(add(&[t1, t2])?)
+        }
+    );
+    // 1/(a + b.*u^n) with n > 1: n terms over r - (-1)^(2k/n) s u
+    let roots_sum = |b: &Bound, num: &dyn Fn(i64, &Basic, &Basic, i64) -> R<Basic>| -> R<Basic> {
+        let (aa, bb, uu) = (g(b, "a")?, g(b, "b")?, g(b, "u")?);
+        let n = b.int_of("n")?.expect("an integer");
+        let (r, s) = rt_parts(&neg(&div(&aa, &bb)?)?, n)?;
+        let an = mul(&[aa, int(n)])?;
+        sum_k(n, |k| {
+            let den = mul(&[an.clone(), sub(&r, &mul(&[minus_one_to(2 * k, n)?, s.clone(), uu.clone()])?)?])?;
+            Ok(div(&num(k, &r, &s, n)?, &den)?)
+        })
+    };
+    clause!(recip(binom(dot("a"), "n")), |b| Ok(b.free(&["a", "b"])? && b.igt("n", 1)?), roots_sum(&b, &|_, r, _, _| Ok(r.clone())));
+    // (c + d.*u^m.)/(a + b.*u^n), (c. + d.*u^m. + e.*u^p)/(...), (c. + d.*u^m. + e.*u^p + f.*u^q)/(...)
+    {
+        let mono = |c: &str, m: omnimatch::Expr| times_(vec![o1(c), pw_(dot("u"), m)]);
+        // the term c_k*(r/s)^m*(-1)^(-2 k m/n) of the numerator
+        let term = |b: &Bound, coef: &str, m: &str, k: i64, r: &Basic, s: &Basic, n: i64| -> R<Basic> {
+            let mi = b.int_of(m)?.expect("an integer");
+            Ok(mul(&[r.clone(), g(b, coef)?, pw(div(r, s)?, int(mi))?, minus_one_to(-2 * k * mi, n)?])?)
+        };
+        let ints = |b: &Bound, names: &[&str]| -> R<Option<Vec<i64>>> {
+            let mut out = Vec::new();
+            for n in names {
+                match b.int_of(n)? {
+                    Some(v) => out.push(v),
+                    None => return Ok(None),
+                }
+            }
+            Ok(Some(out))
+        };
+        clause!(
+            times_(vec![plus_(vec![dot("c"), mono("d", o1("m"))]), recip(binom(dot("a"), "n"))]),
+            |b| Ok(b.free(&["a", "b", "c", "d"])? && ints(&b, &["m", "n"])?.is_some_and(|v| 0 < v[0] && v[0] < v[1])),
+            roots_sum(&b, &|k, r, s, n| Ok(add(&[mul(&[r.clone(), g(&b, "c")?])?, term(&b, "d", "m", k, r, s, n)?])?))
+        );
+        clause!(
+            times_(vec![plus_(vec![o0("c"), mono("d", o1("m")), mono("e", dot("p"))]), recip(binom(dot("a"), "n"))]),
+            |b| Ok(b.free(&["a", "b", "c", "d", "e"])? && ints(&b, &["m", "p", "n"])?.is_some_and(|v| 0 < v[0] && v[0] < v[1] && v[1] < v[2])),
+            roots_sum(&b, &|k, r, s, n| Ok(add(&[mul(&[r.clone(), g(&b, "c")?])?, term(&b, "d", "m", k, r, s, n)?, term(&b, "e", "p", k, r, s, n)?])?))
+        );
+        clause!(
+            times_(vec![plus_(vec![o0("c"), mono("d", o1("m")), mono("e", dot("p")), mono("f", dot("q"))]), recip(binom(dot("a"), "n"))]),
+            |b| Ok(b.free(&["a", "b", "c", "d", "e", "f"])? && ints(&b, &["m", "p", "q", "n"])?.is_some_and(|v| 0 < v[0] && v[0] < v[1] && v[1] < v[2] && v[2] < v[3])),
+            roots_sum(&b, &|k, r, s, n| {
+                Ok(add(&[mul(&[r.clone(), g(&b, "c")?])?, term(&b, "d", "m", k, r, s, n)?, term(&b, "e", "p", k, r, s, n)?, term(&b, "f", "q", k, r, s, n)?])?)
+            })
+        );
+    }
+    // (a + c.*u^n)^p with n even, p a negative integer: a + c z^2 == (-q + c z)(q + c z)/c
+    clause!(
+        pw_(plus_(vec![dot("a"), times_(vec![o1("c"), pw_(dot("u"), dot("n"))])]), dot("p")),
+        |b| Ok(b.free(&["a", "c"])? && b.int_of("n")?.is_some_and(|n| n % 2 == 0) && b.ilt("p", 0)?),
+        {
+            let (aa, c, p, n) = (g(&b, "a")?, g(&b, "c")?, g(&b, "p")?, g(&b, "n")?);
+            let q = fresh_symbol("q");
+            let cx = mul(&[c.clone(), x.clone()])?;
+            let w = mul(&[pw(sub(&cx, &q)?, p.clone())?, pw(add(&[q.clone(), cx])?, p.clone())?])?;
+            let e = ei3(&pw(c.clone(), neg(&p)?)?, &w, x)?;
+            let root = rt_simplest(&neg(&mul(&[aa, c])?)?, 2)?;
+            replace_all(&e, vec![(q, root), (x.clone(), pw(g(&b, "u")?, div(&n, &int(2))?)?)])
+        }
+    );
+    // u^m.*(a. + c.*u^n)^p with 0 < m < n, m != n/2
+    clause!(
+        times_(vec![pw_(dot("u"), o1("m")), pw_(plus_(vec![o0("a"), times_(vec![o1("c"), pw_(dot("u"), dot("n"))])]), dot("p"))]),
+        |b| {
+            let (m, n) = (b.int_of("m")?, b.int_of("n")?);
+            Ok(b.free(&["a", "c"])?
+                && b.ilt("p", 0)?
+                && matches!((m, n), (Some(m), Some(n)) if n % 2 == 0 && 0 < m && m < n && 2 * m != n))
+        },
+        {
+            let (aa, c, p, n) = (g(&b, "a")?, g(&b, "c")?, g(&b, "p")?, g(&b, "n")?);
+            let q = fresh_symbol("q");
+            let cxn = mul(&[c.clone(), pw(x.clone(), div(&n, &int(2))?)?])?;
+            let w = mul(&[pw(x.clone(), g(&b, "m")?)?, pw(sub(&cxn, &q)?, p.clone())?, pw(add(&[q.clone(), cxn])?, p.clone())?])?;
+            let e = ei3(&pw(c.clone(), neg(&p)?)?, &w, x)?;
+            let root = rt_simplest(&neg(&mul(&[aa, c])?)?, 2)?;
+            replace_all(&e, vec![(q, root), (x.clone(), g(&b, "u")?)])
+        }
+    );
+    // (a + b.*x^n)^p with n > 1, p < -1: a + b z^n == -b Product[(-a/b)^(1/n) - (-1)^(2k/n) z]
+    clause!(
+        pw_(plus_(vec![dot("a"), times_(vec![o1("b"), pw_(xl(), dot("n"))])]), dot("p")),
+        |b| Ok(b.free(&["a", "b"])? && b.igt("n", 1)? && b.ilt("p", -1)?),
+        {
+            let (aa, bb, p) = (g(&b, "a")?, g(&b, "b")?, g(&b, "p")?);
+            let n = b.int_of("n")?.expect("an integer");
+            if n > 1000 {
+                return Err(RubiError::Type("Product of too many factors".into()));
+            }
+            let q = rt_simplest(&neg(&div(&aa, &bb)?)?, n)?;
+            let fs: Vec<Basic> = (1..=n).map(|ii| Ok(pw(sub(&q, &mul(&[minus_one_to(2 * ii, n)?, x.clone()])?)?, p.clone())?)).collect::<R<_>>()?;
+            ei3(&pw(neg(&bb)?, p)?, &mul(&fs)?, x)
+        }
+    );
+    // (a. + b.*u^n. + c.*u^n2.)^p with p a negative integer: a + b z + c z^2 == (b - q + 2 c z)(b + q + 2 c z)/(4 c)
+    let trinom = || {
+        plus_(vec![o0("a"), times_(vec![o1("b"), pw_(dot("u"), o1("n"))]), times_(vec![o1("c"), pw_(dot("u"), o1("n2"))])])
+    };
+    let disc = |b: &Bound| -> R<Basic> { Ok(sub(&pw(g(b, "b")?, int(2))?, &mul(&[int(4), g(b, "a")?, g(b, "c")?])?)?) };
+    let quad_cond = |b: &Bound| -> R<bool> {
+        Ok(b.free(&["a", "b", "c"])? && b.integer("n")? && eq(&g(b, "n2")?, &mul(&[int(2), g(b, "n")?])?)? && b.ilt("p", 0)? && !eq(&disc(b)?, &Basic::zero())?)
+    };
+    let quad_factors = |b: &Bound, z: &Basic, q: &Basic| -> R<Basic> {
+        let (bb, c, p) = (g(b, "b")?, g(b, "c")?, g(b, "p")?);
+        let cz = mul(&[int(2), c, z.clone()])?;
+        Ok(mul(&[pw(add(&[bb.clone(), neg(q)?, cz.clone()])?, p.clone())?, pw(add(&[bb, q.clone(), cz])?, p)?])?)
+    };
+    let quad_lead = |b: &Bound| -> R<Basic> { Ok(pw(mul(&[int(4), g(b, "c")?])?, neg(&g(b, "p")?)?)?) };
+    clause!(pw_(trinom(), dot("p")), |b| quad_cond(&b), {
+        let q = fresh_symbol("q");
+        let e = ei3(&quad_lead(&b)?, &quad_factors(&b, x, &q)?, x)?;
+        let root = rt_simplest(&disc(&b)?, 2)?;
+        replace_all(&e, vec![(q, root), (x.clone(), pw(g(&b, "u")?, g(&b, "n")?)?)])
+    });
+    clause!(
+        times_(vec![pw_(dot("u"), o1("m")), pw_(trinom(), dot("p"))]),
+        |b| {
+            let (m, n) = (b.int_of("m")?, b.int_of("n")?);
+            Ok(quad_cond(&b)?
+                && b.integer("n2")?
+                && matches!((m, n), (Some(m), Some(n)) if 0 < m && m < 2 * n && !(m == n && b.eq("p", -1).unwrap_or(false))))
+        },
+        {
+            let q = fresh_symbol("q");
+            let xn = pw(x.clone(), g(&b, "n")?)?;
+            let w = mul(&[pw(x.clone(), g(&b, "m")?)?, quad_factors(&b, &xn, &q)?])?;
+            let e = ei3(&quad_lead(&b)?, &w, x)?;
+            let root = rt_simplest(&disc(&b)?, 2)?;
+            replace_all(&e, vec![(q, root), (x.clone(), g(&b, "u")?)])
+        }
+    );
+    // (c + d.*u^n.)/(a + b.*u^n2.) with n2 = 2 n: q = Rt[-a/b, 2]
+    clause!(
+        times_(vec![plus_(vec![dot("c"), times_(vec![o1("d"), pw_(dot("u"), o1("n"))])]), recip(plus_(vec![dot("a"), times_(vec![o1("b"), pw_(dot("u"), o1("n2"))])]))]),
+        |b| Ok(b.free(&["a", "b", "c", "d", "n"])? && eq(&g(&b, "n2")?, &mul(&[int(2), g(&b, "n")?])?)?),
+        {
+            let (aa, bb, c, d) = (g(&b, "a")?, g(&b, "b")?, g(&b, "c")?, g(&b, "d")?);
+            let q = rt_simplest(&neg(&div(&aa, &bb)?)?, 2)?;
+            let un = pw(g(&b, "u")?, g(&b, "n")?)?;
+            let dq = mul(&[d, q.clone()])?;
+            let two_bq = mul(&[int(2), bb, q.clone()])?;
+            let t1 = neg(&div(&sub(&c, &dq)?, &mul(&[two_bq.clone(), add(&[q.clone(), un.clone()])?])?)?)?;
+            let t2 = neg(&div(&add(&[c, dq])?, &mul(&[two_bq, sub(&q, &un)?])?)?)?;
+            Ok(add(&[t1, t2])?)
+        }
+    );
+    // (d. + e.*(f. + g.*u^n.))/(a. + b.*u^n. + c.*u^n2.): q = Rt[b^2 - 4 a c, 2]
+    clause!(
+        times_(vec![
+            plus_(vec![o0("d"), times_(vec![o1("e"), plus_(vec![o0("f"), times_(vec![o1("g"), pw_(dot("u"), o1("n"))])])])]),
+            recip(trinom()),
+        ]),
+        |b| Ok(b.free(&["a", "b", "c", "d", "e", "f", "g", "n"])? && eq(&g(&b, "n2")?, &mul(&[int(2), g(&b, "n")?])?)? && !eq(&disc(&b)?, &Basic::zero())?),
+        {
+            let (bb, c, d, e, f, gg) = (g(&b, "b")?, g(&b, "c")?, g(&b, "d")?, g(&b, "e")?, g(&b, "f")?, g(&b, "g")?);
+            let q = rt_simplest(&disc(&b)?, 2)?;
+            let num = sub(&mul(&[int(2), c.clone(), add(&[d, mul(&[e.clone(), f])?])?])?, &mul(&[bb.clone(), e.clone(), gg.clone()])?)?;
+            let r = together_simplify(&[div(&num, &q)?])?;
+            let cu = mul(&[int(2), c, pw(g(&b, "u")?, g(&b, "n")?)?])?;
+            let eg = mul(&[e, gg])?;
+            let t1 = div(&add(&[eg.clone(), r.clone()])?, &add(&[bb.clone(), neg(&q)?, cu.clone()])?)?;
+            let t2 = div(&sub(&eg, &r)?, &add(&[bb, q, cu])?)?;
+            Ok(add(&[t1, t2])?)
+        }
+    );
+    // u/v -> PolynomialDivide[u, v, x] for polynomials with Exponent[u] >= Exponent[v]
+    clause!(
+        times_(vec![dot("u"), recip(dot("v"))]),
+        |b| Ok(b.poly("u")? && b.poly("v")? && deg(&g(&b, "u")?)? >= deg(&g(&b, "v")?)?),
+        polynomial_divide(&[g(&b, "u")?, g(&b, "v")?, x.clone()])
+    );
+    // u*(a.*x)^p with p not an integer, u a polynomial -> ExpandToSum[(a x)^p, u, x]
+    clause!(
+        times_(vec![dot("u"), pw_(times_(vec![o1("a"), xl()]), dot("p"))]),
+        |b| Ok(!b.integer("p")? && b.poly("u")?),
+        {
+            let ax = pw(mul(&[g(&b, "a")?, x.clone()])?, g(&b, "p")?)?;
+            expand_to_sum(&[ax, g(&b, "u")?, x.clone()])
+        }
+    );
+    // u.*v^p with p not an integer -> ExpandIntegrand[NormalizeIntegrand[v^p, x], u, x]
+    clause!(times_(vec![o1("u"), pw_(dot("v"), dot("p"))]), |b| Ok(!b.integer("p")?), {
+        let vp = normalize_integrand(&[pw(g(&b, "v")?, g(&b, "p")?)?, x.clone()])?;
+        ei3(&vp, &g(&b, "u")?, x)
+    });
+    // ExpandExpression[u, x] when it is a sum
+    let v = expand_expression(&[u.clone(), x.clone()])?;
+    if v.is_add() {
+        return Ok(v);
+    }
+    // u^m./(a + b.*u^n) with 0 < m < n -> ExpandBinomial[a, b, m, n, u, x]
+    clause!(
+        times_(vec![pw_(dot("u"), o1("m")), recip(binom(dot("a"), "n"))]),
+        |b| Ok(b.free(&["a", "b"])? && matches!((b.int_of("m")?, b.int_of("n")?), (Some(m), Some(n)) if 0 < m && m < n)),
+        {
+            let (m, n) = (b.int_of("m")?.expect("an integer"), b.int_of("n")?.expect("an integer"));
+            expand_binomial(&g(&b, "a")?, &g(&b, "b")?, m, n, &g(&b, "u")?, x)
+        }
+    );
+    Ok(u.clone())
+}
+
+/// The clauses of `ExpandIntegrand[u, x]` that do not match patterns
+/// (for an expression the matcher cannot read).
+fn expand_integrand_last(u: &Basic, x: &Basic) -> R<Basic> {
+    let v = expand_expression(&[u.clone(), x.clone()])?;
+    Ok(if v.is_add() { v } else { u.clone() })
+}
+
+/// `PolynomialDivide[u, v, x]`: the polynomial quotient of `u` and `v` plus
+/// the remainder over `v` (the quotient term by term, the remainder's lowest
+/// power of `x` and its free factors taken out); `PolynomialDivide[u, v, w,
+/// x]`: the same for polynomials in `w`.
+pub fn polynomial_divide(a: &[Basic]) -> R<Basic> {
+    if a.len() == 4 {
+        let (w, x) = (&a[2], &a[3]);
+        let u = polynomial_in_subst(&[a[0].clone(), w.clone(), x.clone()])?;
+        let v = polynomial_in_subst(&[a[1].clone(), w.clone(), x.clone()])?;
+        let r = polynomial_divide(&[u, v, x.clone()])?;
+        return replace_all(&r, vec![(x.clone(), w.clone())]);
+    }
+    let (u, v, x) = (&a[0], &a[1], &a[2]);
+    let (quo, rem) = poly_div(u, v, x)?;
+    let monomials = |p: &Basic, by: &Basic| -> R<Basic> {
+        let Some(cs) = poly_coefficients(p, x)? else { return Ok(core_together(&div(p, by)?, false, true)?) };
+        let mut ts = Vec::new();
+        for (k, c) in cs.iter().enumerate() {
+            if *c != Basic::zero() {
+                ts.push(core_together(&div(&mul(&[c.clone(), pow(x, &int(k as i64))?])?, by)?, false, true)?);
+            }
+        }
+        Ok(add(&ts)?)
+    };
+    let quo = monomials(&quo, &Basic::one())?;
+    let rem = core_together(&rem, false, true)?;
+    if rem == Basic::zero() {
+        return Ok(quo);
+    }
+    let free = free_factors(&[rem.clone(), x.clone()])?;
+    let rem = nonfree_factors(&[rem, x.clone()])?;
+    let low = exponent(&[rem.clone(), x.clone(), crate::expr::sym("Min")])?;
+    let mut monomial = pow(x, &low)?;
+    if truth(&neg_q(&[coefficient(&[rem.clone(), x.clone(), Basic::zero()])?])?) {
+        monomial = mul(&[int(-1), monomial])?;
+    }
+    let rem = monomials(&rem, &monomial)?;
+    let den = if truth(&binomial_q(&[v.clone(), x.clone()])?) { expand_to_sum(&[v.clone(), x.clone()])? } else { v.clone() };
+    Ok(add(&[quo, div(&mul(&[free, monomial, rem])?, &den)?])?)
 }
