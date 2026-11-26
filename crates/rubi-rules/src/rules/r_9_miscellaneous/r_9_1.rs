@@ -115,11 +115,11 @@ fn p19() -> Expr { pat::int_x(pat::plus(vec![pat::times(vec![pat::call("Derivati
 fn r19(b: &Binds) -> R<Basic> { let v_f = b.get("f")?; let v_g = b.get("g")?; Ok(times(&[apply_head(&v_f, vec![x()])?, apply_head(&v_g, vec![x()])?])?) }
 
 // Rule 20
-fn p20() -> Expr { pat::int_x(pat::times(vec![pat::plus(vec![pat::times(vec![pat::call("Derivative", vec![pat::int(1), pat::dot("f"), pat::x()]), pat::wild_head("g", vec![pat::x()])]), pat::times(vec![pat::int(-1), pat::times(vec![pat::wild_head("f", vec![pat::x()]), pat::call("Derivative", vec![pat::int(1), pat::dot("g"), pat::x()])])])]), pat::power(pat::power(pat::wild_head("g", vec![pat::x()]), pat::int(2)), pat::int(-1))])) }
+fn p20() -> Expr { pat::int_x(pat::times(vec![pat::plus(vec![pat::times(vec![pat::call("Derivative", vec![pat::int(1), pat::dot("f"), pat::x()]), pat::wild_head("g", vec![pat::x()])]), pat::times(vec![pat::int(-1), pat::wild_head("f", vec![pat::x()]), pat::call("Derivative", vec![pat::int(1), pat::dot("g"), pat::x()])])]), pat::power(pat::wild_head("g", vec![pat::x()]), pat::int(-2))])) }
 fn r20(b: &Binds) -> R<Basic> { let v_f = b.get("f")?; let v_g = b.get("g")?; Ok(times(&[apply_head(&v_f, vec![x()])?, power(&apply_head(&v_g, vec![x()])?, &int(-1))?])?) }
 
 // Rule 21
-fn p21() -> Expr { pat::int_x(pat::times(vec![pat::plus(vec![pat::times(vec![pat::call("Derivative", vec![pat::int(1), pat::dot("f"), pat::x()]), pat::wild_head("g", vec![pat::x()])]), pat::times(vec![pat::int(-1), pat::times(vec![pat::wild_head("f", vec![pat::x()]), pat::call("Derivative", vec![pat::int(1), pat::dot("g"), pat::x()])])])]), pat::power(pat::times(vec![pat::wild_head("f", vec![pat::x()]), pat::wild_head("g", vec![pat::x()])]), pat::int(-1))])) }
+fn p21() -> Expr { pat::int_x(pat::times(vec![pat::plus(vec![pat::times(vec![pat::call("Derivative", vec![pat::int(1), pat::dot("f"), pat::x()]), pat::wild_head("g", vec![pat::x()])]), pat::times(vec![pat::int(-1), pat::wild_head("f", vec![pat::x()]), pat::call("Derivative", vec![pat::int(1), pat::dot("g"), pat::x()])])]), pat::power(pat::wild_head("f", vec![pat::x()]), pat::int(-1)), pat::power(pat::wild_head("g", vec![pat::x()]), pat::int(-1))])) }
 fn r21(b: &Binds) -> R<Basic> { let v_f = b.get("f")?; let v_g = b.get("g")?; Ok(build("Log", vec![times(&[apply_head(&v_f, vec![x()])?, power(&apply_head(&v_g, vec![x()])?, &int(-1))?])?])?) }
 
 pub static RULES: &[Rule] = &[

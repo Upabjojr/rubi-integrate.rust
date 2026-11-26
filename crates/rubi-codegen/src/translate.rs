@@ -170,7 +170,125 @@ struct PatternInfo {
     outer: HashSet<String>,
 }
 
+/// The value `(numerator, denominator)` (in lowest terms, denominator > 0)
+/// of a numeric literal as the held FullForm writes it: an integer,
+/// `Times[3, Power[2, -1]]`, `Power[4, -1]`, `Rational[p, q]`.
+fn numeric_value(e: &FF) -> Option<(i128, i128)> {
+    fn gcd(a: i128, b: i128) -> i128 {
+        if b == 0 { a.abs() } else { gcd(b, a % b) }
+    }
+    fn norm(n: i128, d: i128) -> Option<(i128, i128)> {
+        if d == 0 {
+            return None;
+        }
+        let g = gcd(n, d).max(1);
+        let s = if d < 0 { -1 } else { 1 };
+        Some((s * n / g, s * d / g))
+    }
+    match e {
+        FF::Atom(a) if is_integer(a) => a.parse::<i128>().ok().map(|n| (n, 1)),
+        FF::Atom(_) | FF::Str(_) => None,
+        FF::Node(_, args) => match e.head_name()? {
+            "Rational" if args.len() == 2 => {
+                let (p, _) = numeric_value(&args[0])?;
+                let (q, _) = numeric_value(&args[1])?;
+                norm(p, q)
+            }
+            "Times" => args.iter().try_fold((1i128, 1i128), |(n, d), a| {
+                let (p, q) = numeric_value(a)?;
+                norm(n.checked_mul(p)?, d.checked_mul(q)?)
+            }),
+            "Power" if args.len() == 2 => {
+                let (b, bd) = numeric_value(&args[0])?;
+                let (k, 1) = numeric_value(&args[1])? else { return None };
+                let k32 = u32::try_from(k.unsigned_abs()).ok().filter(|&k| k <= 64)?;
+                let (n, d) = (b.checked_pow(k32)?, bd.checked_pow(k32)?);
+                if k >= 0 { norm(n, d) } else { norm(d, n) }
+            }
+            _ => None,
+        },
+    }
+}
+
+/// The pattern literal of the number `n/d`.
+fn number_pattern(n: i128, d: i128) -> String {
+    if d == 1 {
+        match i64::try_from(n) {
+            Ok(n) => format!("pat::int({n})"),
+            Err(_) => format!("pat::lit(big({:?}))", n.to_string()),
+        }
+    } else {
+        format!("pat::lit(rat(int({n}), int({d})).expect(\"rational\"))")
+    }
+}
+
+/// Mathematica's evaluation of `Power[Power[u, r], k]` (or `Power[Sqrt[u], k]`)
+/// with a rational `r` and an integer `k`: `Power[u, r*k]`, the form a subject
+/// has (`1/Sqrt[u]` is `u^(-1/2)`). The rules are written held, unevaluated.
+fn fold_power(p: &FF) -> Option<FF> {
+    let FF::Node(head, args) = p else { return None };
+    if !p.is("Power") || args.len() != 2 {
+        return None;
+    }
+    let (k, 1) = numeric_value(&args[1])? else { return None };
+    let inner = &args[0];
+    let (u, (rn, rd)) = match inner.head_name()? {
+        "Sqrt" if inner.args().len() == 1 => (&inner.args()[0], (1, 2)),
+        "Power" if inner.args().len() == 2 => (&inner.args()[0], numeric_value(&inner.args()[1])?),
+        _ => return None,
+    };
+    let (en, ed) = numeric_value(&FF::Node(
+        Box::new(FF::Atom("Rational".into())),
+        vec![FF::Atom(k.checked_mul(rn)?.to_string()), FF::Atom(rd.to_string())],
+    ))?;
+    let exponent = if (en, ed) == (1, 1) {
+        return Some(u.clone());
+    } else if ed == 1 {
+        FF::Atom(en.to_string())
+    } else {
+        FF::Node(Box::new(FF::Atom("Rational".into())), vec![FF::Atom(en.to_string()), FF::Atom(ed.to_string())])
+    };
+    Some(FF::Node(head.clone(), vec![u.clone(), exponent]))
+}
+
+/// The evaluation Mathematica gives a held pattern before matching: an
+/// integer power of a product is the product of the powers
+/// (`1/(Sqrt[u]*Sqrt[v])` is `u^(-1/2)*v^(-1/2)`), an integer power of a
+/// rational power folds ([`fold_power`]), and nested sums and products
+/// flatten. A subject always has that form.
+fn evaluate_held(p: &FF) -> FF {
+    let FF::Node(head, args) = p else { return p.clone() };
+    if matches!(p.head_name(), Some("Pattern" | "Optional" | "Blank" | "Condition" | "PatternTest")) {
+        return p.clone();
+    }
+    let args: Vec<FF> = args.iter().map(evaluate_held).collect();
+    let name = p.head_name();
+    if name == Some("Power") && args.len() == 2 && args[0].is("Times") {
+        if let Some((_, 1)) = numeric_value(&args[1]) {
+            let factors = args[0].args().iter().map(|f| FF::Node(head.clone(), vec![f.clone(), args[1].clone()])).collect();
+            return evaluate_held(&FF::Node(Box::new(FF::Atom("Times".into())), factors));
+        }
+    }
+    if let Some(flat @ ("Times" | "Plus")) = name {
+        if args.iter().any(|a| a.is(flat)) {
+            let ops = args.into_iter().flat_map(|a| if a.is(flat) { a.args().to_vec() } else { vec![a] }).collect();
+            return FF::Node(head.clone(), ops);
+        }
+    }
+    let node = FF::Node(head.clone(), args);
+    fold_power(&node).map(|f| evaluate_held(&f)).unwrap_or(node)
+}
+
 fn pattern_code(p: &FF, ctx: Ctx, info: &mut PatternInfo) -> Result<String, Skip> {
+    if let FF::Node(..) = p {
+        if let Some((n, d)) = numeric_value(p) {
+            return Ok(number_pattern(n, d));
+        }
+        let evaluated = evaluate_held(p);
+        if evaluated != *p {
+            return pattern_code(&evaluated, ctx, info);
+        }
+    }
     match p {
         FF::Atom(a) if is_integer(a) => match a.parse::<i64>() {
             Ok(n) => Ok(format!("pat::int({n})")),
@@ -714,7 +832,7 @@ pub fn translate_helper(lhs: &FF, rhs: &FF, ctx: &Context) -> Result<(String, us
 
 #[cfg(test)]
 mod tests {
-    use super::snake;
+    use super::*;
 
     #[test]
     fn snake_names() {
@@ -725,5 +843,31 @@ mod tests {
         assert_eq!(snake("D"), "d");
         assert_eq!(snake("ExpandToSum"), "expand_to_sum");
         assert_eq!(snake("Hypergeometric2F1"), "hypergeometric2_f1");
+    }
+
+    fn node(h: &str, args: Vec<FF>) -> FF {
+        FF::Node(Box::new(FF::Atom(h.into())), args)
+    }
+
+    fn atom(a: &str) -> FF {
+        FF::Atom(a.into())
+    }
+
+    #[test]
+    fn held_numbers_fold() {
+        // 3/2 as the held FullForm writes it
+        let three_halves = node("Times", vec![atom("3"), node("Power", vec![atom("2"), atom("-1")])]);
+        assert_eq!(numeric_value(&three_halves), Some((3, 2)));
+        assert_eq!(numeric_value(&node("Power", vec![atom("-4"), atom("-1")])), Some((-1, 4)));
+        assert_eq!(numeric_value(&node("Times", vec![atom("a"), atom("2")])), None);
+        // 1/Sqrt[u] is u^(-1/2)
+        let u = node("Sin", vec![atom("x")]);
+        let folded = fold_power(&node("Power", vec![node("Sqrt", vec![u.clone()]), atom("-1")])).unwrap();
+        assert_eq!(folded.args()[0], u);
+        assert_eq!(numeric_value(&folded.args()[1]), Some((-1, 2)));
+        // (u^(1/3))^3 is u; a symbolic exponent stays
+        let cube_root = node("Power", vec![u.clone(), node("Power", vec![atom("3"), atom("-1")])]);
+        assert_eq!(fold_power(&node("Power", vec![cube_root, atom("3")])), Some(u.clone()));
+        assert_eq!(fold_power(&node("Power", vec![node("Sqrt", vec![u]), atom("n")])), None);
     }
 }

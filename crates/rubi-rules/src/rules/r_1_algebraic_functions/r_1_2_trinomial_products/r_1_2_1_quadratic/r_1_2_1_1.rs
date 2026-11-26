@@ -15,7 +15,7 @@ fn r1(b: &Binds) -> R<Basic> { let v_a = b.get("a")?; let v_b = b.get("b")?; let
 
 // Rule 2
 fn c4(b: &Binds) -> R<bool> { let v_a = b.get("a")?; let v_b = b.get("b")?; let v_c = b.get("c")?; Ok(truth(&u::free_q(&[list(vec![v_a.clone(), v_b.clone(), v_c.clone()]), x()])?)) }
-fn p2() -> Expr { pat::int_x(pat::power(pat::power(pat::plus(vec![pat::dot("a"), pat::times(vec![pat::opt("b", pat::int(1)), pat::x()]), pat::times(vec![pat::opt("c", pat::int(1)), pat::power(pat::x(), pat::int(2))])]), pat::lit(half())), pat::int(-1))) }
+fn p2() -> Expr { pat::int_x(pat::power(pat::plus(vec![pat::dot("a"), pat::times(vec![pat::opt("b", pat::int(1)), pat::x()]), pat::times(vec![pat::opt("c", pat::int(1)), pat::power(pat::x(), pat::int(2))])]), pat::lit(rat(int(-1), int(2)).expect("rational")))) }
 fn r2(b: &Binds) -> R<Basic> { let v_a = b.get("a")?; let v_b = b.get("b")?; let v_c = b.get("c")?; Ok(times(&[plus(&[times(&[v_b.clone(), power(&int(2), &int(-1))?])?, times(&[v_c.clone(), x()])?])?, power(&power(&plus(&[v_a.clone(), times(&[v_b.clone(), x()])?, times(&[v_c.clone(), power(&x(), &int(2))?])?])?, &half())?, &int(-1))?, u::int(&[times(&[int(1), power(&plus(&[times(&[v_b.clone(), power(&int(2), &int(-1))?])?, times(&[v_c.clone(), x()])?])?, &int(-1))?])?, x()])?])?) }
 
 // Rule 3
@@ -42,7 +42,7 @@ fn p6() -> Expr { pat::int_x(pat::power(pat::plus(vec![pat::opt("a", pat::int(0)
 fn r6(b: &Binds) -> R<Basic> { let v_a = b.get("a")?; let v_b = b.get("b")?; let v_c = b.get("c")?; let v_p = b.get("p")?; Ok(plus(&[times(&[plus(&[v_b.clone(), times(&[int(2), v_c.clone(), x()])?])?, power(&plus(&[v_a.clone(), times(&[v_b.clone(), x()])?, times(&[v_c.clone(), power(&x(), &int(2))?])?])?, &v_p.clone())?, power(&times(&[int(2), v_c.clone(), plus(&[times(&[int(2), v_p.clone()])?, int(1)])?])?, &int(-1))?])?, times(&[int(-1), times(&[v_p.clone(), plus(&[power(&v_b.clone(), &int(2))?, times(&[int(-1), times(&[int(4), v_a.clone(), v_c.clone()])?])?])?, power(&times(&[int(2), v_c.clone(), plus(&[times(&[int(2), v_p.clone()])?, int(1)])?])?, &int(-1))?, u::int(&[power(&plus(&[v_a.clone(), times(&[v_b.clone(), x()])?, times(&[v_c.clone(), power(&x(), &int(2))?])?])?, &plus(&[v_p.clone(), int(-1)])?)?, x()])?])?])?])?) }
 
 // Rule 7
-fn p7() -> Expr { pat::int_x(pat::power(pat::power(pat::plus(vec![pat::opt("a", pat::int(0)), pat::times(vec![pat::opt("b", pat::int(1)), pat::x()]), pat::times(vec![pat::opt("c", pat::int(1)), pat::power(pat::x(), pat::int(2))])]), pat::times(vec![pat::int(3), pat::power(pat::int(2), pat::int(-1))])), pat::int(-1))) }
+fn p7() -> Expr { pat::int_x(pat::power(pat::plus(vec![pat::opt("a", pat::int(0)), pat::times(vec![pat::opt("b", pat::int(1)), pat::x()]), pat::times(vec![pat::opt("c", pat::int(1)), pat::power(pat::x(), pat::int(2))])]), pat::lit(rat(int(-3), int(2)).expect("rational")))) }
 fn r7(b: &Binds) -> R<Basic> { let v_a = b.get("a")?; let v_b = b.get("b")?; let v_c = b.get("c")?; Ok(times(&[int(-2), plus(&[v_b.clone(), times(&[int(2), v_c.clone(), x()])?])?, power(&times(&[plus(&[power(&v_b.clone(), &int(2))?, times(&[int(-1), times(&[int(4), v_a.clone(), v_c.clone()])?])?])?, power(&plus(&[v_a.clone(), times(&[v_b.clone(), x()])?, times(&[v_c.clone(), power(&x(), &int(2))?])?])?, &half())?])?, &int(-1))?])?) }
 
 // Rule 8
@@ -74,11 +74,11 @@ fn p13() -> Expr { pat::int_x(pat::power(pat::plus(vec![pat::opt("a", pat::int(0
 fn r13(b: &Binds) -> R<Basic> { let v_a = b.get("a")?; let v_b = b.get("b")?; let v_c = b.get("c")?; let v_p = b.get("p")?; Ok(times(&[int(1), power(&times(&[int(2), v_c.clone(), power(&times(&[int(-4), v_c.clone(), power(&plus(&[power(&v_b.clone(), &int(2))?, times(&[int(-1), times(&[int(4), v_a.clone(), v_c.clone()])?])?])?, &int(-1))?])?, &v_p.clone())?])?, &int(-1))?, u::subst(&[u::int(&[power(&u::simp(&[plus(&[int(1), times(&[int(-1), times(&[power(&x(), &int(2))?, power(&plus(&[power(&v_b.clone(), &int(2))?, times(&[int(-1), times(&[int(4), v_a.clone(), v_c.clone()])?])?])?, &int(-1))?])?])?])?, x()])?, &v_p.clone())?, x()])?, x(), plus(&[v_b.clone(), times(&[int(2), v_c.clone(), x()])?])?])?])?) }
 
 // Rule 14
-fn p14() -> Expr { pat::int_x(pat::power(pat::power(pat::plus(vec![pat::times(vec![pat::opt("b", pat::int(1)), pat::x()]), pat::times(vec![pat::opt("c", pat::int(1)), pat::power(pat::x(), pat::int(2))])]), pat::lit(half())), pat::int(-1))) }
+fn p14() -> Expr { pat::int_x(pat::power(pat::plus(vec![pat::times(vec![pat::opt("b", pat::int(1)), pat::x()]), pat::times(vec![pat::opt("c", pat::int(1)), pat::power(pat::x(), pat::int(2))])]), pat::lit(rat(int(-1), int(2)).expect("rational")))) }
 fn r14(b: &Binds) -> R<Basic> { let v_b = b.get("b")?; let v_c = b.get("c")?; Ok(times(&[int(2), u::subst(&[u::int(&[times(&[int(1), power(&plus(&[int(1), times(&[int(-1), times(&[v_c.clone(), power(&x(), &int(2))?])?])?])?, &int(-1))?])?, x()])?, x(), times(&[x(), power(&power(&plus(&[times(&[v_b.clone(), x()])?, times(&[v_c.clone(), power(&x(), &int(2))?])?])?, &half())?, &int(-1))?])?])?])?) }
 
 // Rule 15
-fn p15() -> Expr { pat::int_x(pat::power(pat::power(pat::plus(vec![pat::dot("a"), pat::times(vec![pat::opt("b", pat::int(1)), pat::x()]), pat::times(vec![pat::opt("c", pat::int(1)), pat::power(pat::x(), pat::int(2))])]), pat::lit(half())), pat::int(-1))) }
+fn p15() -> Expr { pat::int_x(pat::power(pat::plus(vec![pat::dot("a"), pat::times(vec![pat::opt("b", pat::int(1)), pat::x()]), pat::times(vec![pat::opt("c", pat::int(1)), pat::power(pat::x(), pat::int(2))])]), pat::lit(rat(int(-1), int(2)).expect("rational")))) }
 fn r15(b: &Binds) -> R<Basic> { let v_a = b.get("a")?; let v_b = b.get("b")?; let v_c = b.get("c")?; Ok(times(&[int(2), u::subst(&[u::int(&[times(&[int(1), power(&plus(&[times(&[int(4), v_c.clone()])?, times(&[int(-1), power(&x(), &int(2))?])?])?, &int(-1))?])?, x()])?, x(), times(&[plus(&[v_b.clone(), times(&[int(2), v_c.clone(), x()])?])?, power(&power(&plus(&[v_a.clone(), times(&[v_b.clone(), x()])?, times(&[v_c.clone(), power(&x(), &int(2))?])?])?, &half())?, &int(-1))?])?])?])?) }
 
 // Rule 16
