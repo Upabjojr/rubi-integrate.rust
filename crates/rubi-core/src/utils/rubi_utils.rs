@@ -1423,6 +1423,11 @@ pub fn deactivate(u: &Basic, x: &Basic) -> R<Basic> {
     if u.args().is_empty() {
         return Ok(u.clone());
     }
+    // Mathematica's Csc[v] for Sin[v]^-1 (Csc[v]^n for Sin[v]^-n)
+    if let Some((g, n)) = crate::expr::reciprocal_power(u) {
+        let recip = crate::expr::build(crate::expr::function_name(g).expect("reciprocal name"), vec![u.args()[0].args()[0].clone()])?;
+        return Ok(pow(&deactivate(&recip, x)?, &Basic::int(n))?);
+    }
     if let Head::Function(f) = u.head() {
         let arg = &u.args()[0];
         let linear = u.args().len() == 1 && poly_degree(arg, x)? == Some(1);

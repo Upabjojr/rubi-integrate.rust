@@ -186,13 +186,57 @@ fn rat_text(value: &Rat) -> String {
     }
 }
 
+/// `(g, n)` when `e` is `f(u)^(-n)`, `f` a trig or hyperbolic function, `g`
+/// its reciprocal and `n` a positive integer.
+pub fn reciprocal_power(e: &Basic) -> Option<(Function, i64)> {
+    use Function as F;
+    if !matches!(e.head(), Head::Pow) || e.args().len() != 2 {
+        return None;
+    }
+    let (base, exponent) = (&e.args()[0], &e.args()[1]);
+    let Head::Function(f) = base.head() else { return None };
+    let g = match f {
+        F::Sin => F::Csc,
+        F::Cos => F::Sec,
+        F::Tan => F::Cot,
+        F::Cot => F::Tan,
+        F::Sec => F::Cos,
+        F::Csc => F::Sin,
+        F::Sinh => F::Csch,
+        F::Cosh => F::Sech,
+        F::Tanh => F::Coth,
+        F::Coth => F::Tanh,
+        F::Sech => F::Cosh,
+        F::Csch => F::Sinh,
+        _ => return None,
+    };
+    let Head::Rational { value, .. } = exponent.head() else { return None };
+    if !value.is_int() {
+        return None;
+    }
+    let n: i64 = numer(value).to_string().parse().ok()?;
+    (n < 0 && base.args().len() == 1).then_some((g, -n))
+}
+
 /// The omnimatch expression of `e`.
 pub fn to_expr(e: &Basic) -> R<Expr> {
     let ops = |args: &[Basic]| -> R<Vec<Expr>> { args.iter().map(to_expr).collect() };
     Ok(match e.head() {
         Head::Add => op("Plus", ops(e.args())?),
         Head::Mul => op("Times", ops(e.args())?),
-        Head::Pow => op("Power", ops(e.args())?),
+        Head::Pow => match reciprocal_power(e) {
+            // Mathematica's form of a negative integer power of a trig or
+            // hyperbolic function: Sin[u]^-n is Csc[u]^n
+            Some((f, n)) => {
+                let g = op(function_name(f).expect("reciprocal name"), ops(e.args()[0].args())?);
+                if n == 1 {
+                    g
+                } else {
+                    op("Power", vec![g, Expr::atom(format!("n:{n}"))])
+                }
+            }
+            None => op("Power", ops(e.args())?),
+        },
         Head::Function(Function::Exp) => op("Power", vec![Expr::atom("E"), to_expr(&e.args()[0])?]),
         Head::Function(Function::UpperGamma) => op("Gamma", ops(e.args())?),
         Head::Function(f) => match function_name(*f) {

@@ -284,3 +284,20 @@ fn expansion_helpers() {
     chk(&expand_linear_product(&[p("exp(x)"), p("x**2"), p("1"), p("1"), x]).unwrap(), "(x + 1)**2*exp(x) - 2*(x + 1)*exp(x) + exp(x)");
     assert_eq!(MISMATCHES.with(|m| m.get()), 0);
 }
+
+#[test]
+fn reciprocal_trig_powers() {
+    let x = p("x");
+    // Mathematica's Csc[x]^2 for Sin[x]^-2: deactivated as csc[x]^2
+    let r = deactivate_trig(&[p("x/sin(x)**2"), x.clone()]).unwrap();
+    assert_eq!(sstr(&r), sstr(&mul_inert(&x, "csc", &x, 2)));
+    // a non-integer power stays a power of sin
+    let r = deactivate_trig(&[p("1/sqrt(sin(x))"), x.clone()]).unwrap();
+    assert!(sstr(&r).contains("sin"), "{}", sstr(&r));
+}
+
+fn mul_inert(c: &Basic, name: &str, v: &Basic, n: i64) -> Basic {
+    use sympy_extras_core::core::{mul::mul, power::pow};
+    let f = rubi_core::expr::apply_undefined(name, vec![v.clone()]);
+    mul(&[c.clone(), pow(&f, &Basic::int(n)).unwrap()]).unwrap()
+}
