@@ -121,8 +121,8 @@ regenerate.
 
 7426 of Rubi's 7434 rules translate (all 200 modules `Rubi.m` loads; the
 live count and the missing functions are in `crates/rubi-rules/src/REPORT.md`).
-The latest scorecard (`docs/scorecards/2026-11-27-bitset.md`) integrates
-74.0% of a 1-in-20 sample of the test suite correctly.
+The latest scorecard (`docs/scorecards/2026-11-27-hyperbolic.md`) integrates
+75.3% of a 1-in-20 sample of the test suite correctly.
 The trig dispatch works (`DeactivateTrig`/`ActivateTrig`, with Rubi's
 `FixInertTrigFunction` and `UnifyInertTrigFunction`), and `ExpandIntegrand` has all
 of Rubi's clauses. Several of Rubi's normalizers (`Simp`, `Dist`, `Rt` outside

@@ -1489,8 +1489,45 @@ pub fn expand_trig_reduce(a: &[Basic]) -> R<Basic> {
         }
         return Ok(mul(&[a[0].clone(), w])?);
     }
-    let reduced = sympy_extras_core::simplify::fu::sincos_to_sum(&activate(&a[0])?)?;
+    let (trig, back) = hyperbolic_as_trig(&activate(&a[0])?)?;
+    let reduced = sympy_extras_core::simplify::fu::sincos_to_sum(&trig)?;
+    let reduced = if back.is_empty() { reduced } else { crate::utils::base::replace_all(&reduced, back)? };
     expand_mma(&reduced)
+}
+
+/// Mathematica's `TrigReduce` reduces `Sinh`/`Cosh` products too: write
+/// `sinh(u)` as `-I*sin(t)` and `cosh(u)` as `cos(t)` with a fresh symbol `t`
+/// per argument (so they do not evaluate back), and return the substitutions
+/// `t -> I*u` that restore them after the reduction.
+fn hyperbolic_as_trig(u: &Basic) -> R<(Basic, Vec<(Basic, Basic)>)> {
+    fn collect(e: &Basic, out: &mut Vec<Basic>) {
+        if matches!(e.head(), Head::Function(Function::Sinh | Function::Cosh)) {
+            if !out.contains(&e.args()[0]) {
+                out.push(e.args()[0].clone());
+            }
+        }
+        for a in e.args() {
+            collect(a, out);
+        }
+    }
+    let mut args = Vec::new();
+    collect(u, &mut args);
+    if args.is_empty() {
+        return Ok((u.clone(), Vec::new()));
+    }
+    let i = Basic::imaginary_unit();
+    let apply = sympy_extras_core::functions::apply_function;
+    let mut forward = Vec::new();
+    let mut back = Vec::new();
+    for (k, arg) in args.iter().enumerate() {
+        let t = crate::expr::sym(&format!("_hyp{k}"));
+        let sinh = apply(Function::Sinh, &[arg.clone()])?;
+        let cosh = apply(Function::Cosh, &[arg.clone()])?;
+        forward.push((sinh, mul(&[neg(&i)?, apply(Function::Sin, &[t.clone()])?])?));
+        forward.push((cosh, apply(Function::Cos, &[t.clone()])?));
+        back.push((t, mul(&[i.clone(), arg.clone()])?));
+    }
+    Ok((crate::utils::base::replace_all(u, forward)?, back))
 }
 
 /// Rubi's `KnownTrigIntegrandQ[list, u, x]`: `u` is one of the trig

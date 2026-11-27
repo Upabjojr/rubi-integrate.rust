@@ -132,6 +132,18 @@ pub fn snake(name: &str) -> String {
 }
 
 /// The Rust variable of a Mathematica symbol.
+/// The symbol of a name local to the rules (a `Module` local, a `Sum` index,
+/// a free lowercase symbol). Mathematica keeps these in the ``Rubi` `` context,
+/// so they never meet the user's symbols; here they get a leading `_`
+/// (`Sum[..., {i, ...}]` would otherwise replace a user's `i` by the index).
+fn rubi_symbol(name: &str) -> String {
+    if name.starts_with(|c: char| c.is_ascii_lowercase()) {
+        format!("sym({:?})", format!("_{name}"))
+    } else {
+        format!("sym({name:?})")
+    }
+}
+
 fn var(name: &str) -> String {
     format!("v_{}", name.replace('$', "S_"))
 }
@@ -517,7 +529,7 @@ impl Emitter<'_> {
                 lets.push(format!("let {}{} = {value};", if module { "mut " } else { "" }, var(name)));
                 inner.locals.insert(name.to_string());
             } else if let (true, Some(name)) = (module, b.atom()) {
-                lets.push(format!("let mut {} = sym({name:?});", var(name)));
+                lets.push(format!("let mut {} = {};", var(name), rubi_symbol(name)));
                 inner.locals.insert(name.to_string());
             } else {
                 return Err(Skip::Form(format!("With binding {b}")));
@@ -581,7 +593,7 @@ impl Emitter<'_> {
                     return Ok(c);
                 }
                 // a bare head (`Sin` in `MemberQ[{Sin, Cos}, F]`) or a free symbol
-                Ok(format!("sym({a:?})"))
+                Ok(rubi_symbol(a))
             }
             FF::Str(s) => Ok(format!("string({s:?})")),
             FF::Node(head, args) => {
@@ -678,8 +690,9 @@ impl Emitter<'_> {
                         // Sum binds k dynamically (as Block): a value computed
                         // earlier with the symbol k (a Module local) gets the index too
                         Ok(format!(
-                            "sum_over(&{lo}, &{hi}, |{v}: Basic| -> R<Basic> {{ let index = {v}.clone(); replace_all(&{body}, vec![(sym({k:?}), index)]) }})?",
-                            v = var(k)
+                            "sum_over(&{lo}, &{hi}, |{v}: Basic| -> R<Basic> {{ let index = {v}.clone(); replace_all(&{body}, vec![({s}, index)]) }})?",
+                            v = var(k),
+                            s = rubi_symbol(k)
                         ))
                     }
                     "ReplaceAll" if n == 2 => {

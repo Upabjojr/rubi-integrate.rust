@@ -301,3 +301,11 @@ fn mul_inert(c: &Basic, name: &str, v: &Basic, n: i64) -> Basic {
     let f = rubi_core::expr::apply_undefined(name, vec![v.clone()]);
     mul(&[c.clone(), pow(&f, &Basic::int(n)).unwrap()]).unwrap()
 }
+
+#[test]
+fn trig_reduce_of_hyperbolic_powers() {
+    // Mathematica's TrigReduce: Sinh[x]^2 = (Cosh[2 x] - 1)/2
+    same(&expand_trig_reduce(&[p("sinh(x)**2"), p("x")]).unwrap(), "cosh(2*x)/2 - 1/2");
+    same(&expand_trig_reduce(&[p("sinh(a + b*x)*cosh(c + d*x)"), p("x")]).unwrap(), "sinh(a + c + b*x + d*x)/2 + sinh(a - c + b*x - d*x)/2");
+    same(&expand_trig_reduce(&[p("1/x"), p("sin(I*x)**2"), p("x")]).unwrap(), "1/(2*x) - cosh(2*x)/(2*x)");
+}

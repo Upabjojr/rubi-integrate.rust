@@ -166,14 +166,14 @@ fn r23(b: &Binds) -> R<Basic> { let v_Pq = b.get("Pq")?; let v_Qr = b.get("Qr")?
 
 // Rule 24
 fn c67(b: &Binds) -> R<bool> { let v_Px = b.get("Px")?; Ok(!truth(&u::monomial_q(&[v_Px.clone(), x()])?)) }
-fn c68(b: &Binds) -> R<bool> { let v_p = b.get("p")?; Ok((truth(&u::i_lt_q(&[v_p.clone(), int(0)])?) || !truth(&u::poly_q(&[sym("u"), x()])?))) }
+fn c68(b: &Binds) -> R<bool> { let v_p = b.get("p")?; Ok((truth(&u::i_lt_q(&[v_p.clone(), int(0)])?) || !truth(&u::poly_q(&[sym("_u"), x()])?))) }
 fn p24() -> Expr { pat::int_x(pat::times(vec![pat::power(pat::dot("Px"), pat::opt("p", pat::int(1))), pat::opt("Fx", pat::int(1))])) }
 fn r24(b: &Binds) -> R<Basic> { let v_Fx = b.get("Fx")?; let v_Px = b.get("Px")?; let v_p = b.get("p")?; Ok({ let v_r = u::expon(&[v_Px.clone(), x(), sym("Min")])?; { if !truth(&u::i_gt_q(&[v_r.clone(), int(0)])?) { return Err(RubiError::ConditionFailed); } u::int(&[times(&[power(&x(), &times(&[v_p.clone(), v_r.clone()])?)?, power(&u::expand_to_sum(&[times(&[v_Px.clone(), power(&power(&x(), &v_r.clone())?, &int(-1))?])?, x()])?, &v_p.clone())?, v_Fx.clone()])?, x()])? } }) }
 
 // Rule 25
 fn c69(b: &Binds) -> R<bool> { let v_a = b.get("a")?; let v_b = b.get("b")?; let v_r = b.get("r")?; let v_s = b.get("s")?; Ok(truth(&u::free_q(&[list(vec![v_a.clone(), v_b.clone(), v_r.clone(), v_s.clone()]), x()])?)) }
 fn c70(b: &Binds) -> R<bool> { let v_r = b.get("r")?; let v_s = b.get("s")?; Ok(truth(&u::pos_q(&[plus(&[v_s.clone(), times(&[int(-1), v_r.clone()])?])?])?)) }
-fn c71(b: &Binds) -> R<bool> { let v_p = b.get("p")?; Ok(!(truth(&u::eq_q(&[v_p.clone(), int(1)])?) && truth(&u::eq_q(&[sym("u"), int(1)])?))) }
+fn c71(b: &Binds) -> R<bool> { let v_p = b.get("p")?; Ok(!(truth(&u::eq_q(&[v_p.clone(), int(1)])?) && truth(&u::eq_q(&[sym("_u"), int(1)])?))) }
 fn p25() -> Expr { pat::int_x(pat::times(vec![pat::power(pat::plus(vec![pat::times(vec![pat::opt("a", pat::int(1)), pat::power(pat::x(), pat::opt("r", pat::int(1)))]), pat::times(vec![pat::opt("b", pat::int(1)), pat::power(pat::x(), pat::opt("s", pat::int(1)))])]), pat::opt("p", pat::int(1))), pat::opt("Fx", pat::int(1))])) }
 fn r25(b: &Binds) -> R<Basic> { let v_Fx = b.get("Fx")?; let v_a = b.get("a")?; let v_b = b.get("b")?; let v_p = b.get("p")?; let v_r = b.get("r")?; let v_s = b.get("s")?; Ok(u::int(&[times(&[power(&x(), &times(&[v_p.clone(), v_r.clone()])?)?, power(&plus(&[v_a.clone(), times(&[v_b.clone(), power(&x(), &plus(&[v_s.clone(), times(&[int(-1), v_r.clone()])?])?)?])?])?, &v_p.clone())?, v_Fx.clone()])?, x()])?) }
 
