@@ -43,9 +43,15 @@ impl RuleSet {
     /// (`Int[u_, x_Symbol] := ...`, e.g. the `DeactivateTrig` dispatch) go after
     /// every other one, in their own order.
     pub fn new(rules: Vec<&'static Rule>) -> RuleSet {
+        // Except `Int[u_, x] := IntSum[u, x] /; SumQ[u]` (1.4.1 rule 7): Rubi
+        // integrates an expanded sum term by term before the rules that factor
+        // a power of x out of it (1.4.1 rules 24-27, whose `EqQ[u, 1]` reads
+        // an unbound `u` and so does not stop them on a sum); the test suite's
+        // step counts show it
         let catch_all = |r: &&'static Rule| {
             let p = (r.pattern)();
-            p.operands().first().is_some_and(|f| f.is_wildcard())
+            let sum_rule = r.module == "1.4.1 Algebraic function simplification" && r.number == 7;
+            !sum_rule && p.operands().first().is_some_and(|f| f.is_wildcard())
         };
         let (general, specific): (Vec<&'static Rule>, Vec<&'static Rule>) = rules.into_iter().partition(catch_all);
         let rules: Vec<&'static Rule> = specific.into_iter().chain(general).collect();

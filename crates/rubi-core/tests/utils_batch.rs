@@ -309,3 +309,12 @@ fn trig_reduce_of_hyperbolic_powers() {
     same(&expand_trig_reduce(&[p("sinh(a + b*x)*cosh(c + d*x)"), p("x")]).unwrap(), "sinh(a + c + b*x + d*x)/2 + sinh(a - c + b*x - d*x)/2");
     same(&expand_trig_reduce(&[p("1/x"), p("sin(I*x)**2"), p("x")]).unwrap(), "1/(2*x) - cosh(2*x)/(2*x)");
 }
+
+#[test]
+fn poly_q_of_a_free_symbol() {
+    let x = p("x");
+    for s in ["_u", "u", "a"] {
+        let v = rubi_core::expr::sym(s);
+        assert!(truth(&poly_q(&[v.clone(), x.clone()]).unwrap()), "PolyQ[{s}, x]");
+    }
+}
