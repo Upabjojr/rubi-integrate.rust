@@ -181,6 +181,45 @@ pub fn rubi_integrate_with(f: &Basic, x: &Basic, options: Options) -> R<(Basic, 
         let f = subs1(&subs1(f, &xc, &dummy)?, x, &xc)?;
         (f, Some((x.clone(), dummy)))
     };
+    // Rubi's semantics (the first applicable rule) first: it is fast and
+    // usually right; backtracking (a search that can grow exponentially)
+    // only when its result is not clean, in what is left of the time (the
+    // first run gets half of it)
+    let started = std::time::Instant::now();
+    // RUBI_BACKTRACK_ONLY=1: backtracking from the start (an A/B switch)
+    static ONLY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if options.backtrack && *ONLY.get_or_init(|| std::env::var("RUBI_BACKTRACK_ONLY").is_ok()) {
+        let (result, trace) = run_once(&f, &xc, &options, true, options.time_limit);
+        let result = result?;
+        let result = match back {
+            None => result,
+            Some((x, dummy)) => subs1(&subs1(&result, &xc, &x)?, &dummy, &xc)?,
+        };
+        return Ok((result, trace));
+    }
+    let first_limit = if options.backtrack { options.time_limit.map(|t| t / 2.0) } else { options.time_limit };
+    let first = run_once(&f, &xc, &options, false, first_limit);
+    let (result, trace) = match first {
+        (Ok(r), t) if !options.backtrack || is_clean(&r) => (Ok(r), t),
+        (first_result, first_trace) => {
+            let rest = options.time_limit.map(|t| (t - started.elapsed().as_secs_f64()).max(0.0));
+            match run_once(&f, &xc, &options, true, rest) {
+                (Ok(r), t) if is_clean(&r) => (Ok(r), t),
+                _ if first_result.is_ok() => (first_result, first_trace),
+                second => second,
+            }
+        }
+    };
+    let result = result?;
+    let result = match back {
+        None => result,
+        Some((x, dummy)) => subs1(&subs1(&result, &xc, &x)?, &dummy, &xc)?,
+    };
+    Ok((result, trace))
+}
+
+/// One run of the rules on `f` (already in the rules' `x`).
+fn run_once(f: &Basic, xc: &Basic, options: &Options, backtrack: bool, time_limit: Option<f64>) -> (R<Basic>, Vec<Step>) {
     let state = State {
         rules: options.rules,
         path: Vec::new(),
@@ -188,13 +227,13 @@ pub fn rubi_integrate_with(f: &Basic, x: &Basic, options: Options) -> R<(Basic, 
         budget: options.budget,
         memo: HashMap::new(),
         trace: if options.trace { Some(Vec::new()) } else { None },
-        backtrack: options.backtrack,
+        backtrack,
         cycles: 0,
     };
     STATE.with(|s| s.borrow_mut().push(state));
     let mut outcome: Option<R<Basic>> = None;
-    let timed = sympy_extras_core::timeout::attempt_within(options.time_limit, || {
-        outcome = Some(int(&f, &xc));
+    let timed = sympy_extras_core::timeout::attempt_within(time_limit, || {
+        outcome = Some(int(f, xc));
         Ok(())
     });
     let result = match (timed, outcome) {
@@ -202,12 +241,7 @@ pub fn rubi_integrate_with(f: &Basic, x: &Basic, options: Options) -> R<(Basic, 
         _ => Err(RubiError::Budget),
     };
     let state = STATE.with(|s| s.borrow_mut().pop()).expect("integration state");
-    let result = result?;
-    let result = match back {
-        None => result,
-        Some((x, dummy)) => subs1(&subs1(&result, &xc, &x)?, &dummy, &xc)?,
-    };
-    Ok((result, state.trace.unwrap_or_default()))
+    (result, state.trace.unwrap_or_default())
 }
 
 fn subs1(e: &Basic, old: &Basic, new: &Basic) -> R<Basic> {
@@ -222,9 +256,19 @@ fn with_state<T>(f: impl FnOnce(&mut State) -> T) -> T {
     })
 }
 
+/// `RUBI_TRACE_LIVE=1`: print each step as it happens (a run that exhausts
+/// its budget returns no trace).
+fn live_trace() -> bool {
+    static LIVE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *LIVE.get_or_init(|| std::env::var("RUBI_TRACE_LIVE").is_ok())
+}
+
 fn record(state: &mut State, integrand: &Basic, rule: String, status: Status) {
     let depth = state.path.len();
     if let Some(trace) = state.trace.as_mut() {
+        if live_trace() {
+            eprintln!("{}{:?} {} on {}", "  ".repeat(depth), status, rule, sympy_extras_core::core::printing::sstr(integrand));
+        }
         trace.push(Step { depth, integrand: integrand.clone(), rule, status });
     }
 }

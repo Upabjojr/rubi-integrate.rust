@@ -61,9 +61,16 @@ pub fn star(a: &[Basic]) -> R<Basic> {
     Ok(mul(&[a[0].clone(), a[1].clone()])?)
 }
 
-/// `Rt[u, n]`: an `n`-th root of `u` (Rubi chooses a simpler one).
+/// `Rt[u, n]`: Rubi's simplest `n`-th root of `u` (`RtAux[TogetherSimplify[u], n]`
+/// for an integer `n`; otherwise `u^(1/n)`, where Rubi leaves `Rt` unevaluated).
 pub fn rt(a: &[Basic]) -> R<Basic> {
-    Ok(pow(&a[0], &div(&Basic::one(), &a[1])?)?)
+    // RUBI_RT_POWER=1: the plain power (an A/B switch for the scorecard)
+    static POWER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let power = *POWER.get_or_init(|| std::env::var("RUBI_RT_POWER").is_ok());
+    match small_int(&a[1]) {
+        Some(n) if n != 0 && !power => rt_simplest(&a[0], n),
+        _ => Ok(pow(&a[0], &div(&Basic::one(), &a[1])?)?),
+    }
 }
 
 /// `Expon[u, x]`: the degree of `u` in `x` (`Expon[u, x, Min]`: the lowest
