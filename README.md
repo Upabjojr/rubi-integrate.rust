@@ -131,4 +131,4 @@ mathematically equal values, but not yet Rubi's chosen forms.
 
 ## License
 
-MIT; see `LICENSE` (Rubi's MIT license is included for the rule-derived content).
+BSD 3-Clause; see `LICENSE` (Rubi's MIT license is included for the rule-derived content).

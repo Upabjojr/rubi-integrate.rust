@@ -5,7 +5,7 @@ members = ["crates/rubi-core", "crates/rubi-rules", "crates/rubi-rules-sections/
 [workspace.package]
 version = "0.0.1"
 edition = "2021"
-license = "MIT"
+license = "BSD-3-Clause AND MIT"
 authors = ["Francesco Bonazzi"]
 
 [workspace.dependencies]
