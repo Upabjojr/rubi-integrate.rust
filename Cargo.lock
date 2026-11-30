@@ -607,7 +607,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 [[package]]
 name = "sympy-extras-core"
 version = "0.0.3"
-source = "git+file:///home/agentcoder/Documenti/workspace/sympy-extras?rev=b6fce95#b6fce95c0ef251d5dc1d23e91ed0e0e507a67e33"
+source = "git+file:///home/agentcoder/Documenti/workspace/sympy-extras?rev=5599f8a#5599f8a8c806e366cb8a78bf542d1374fa2451a1"
 dependencies = [
  "dashu-base",
  "dashu-cmplx",
