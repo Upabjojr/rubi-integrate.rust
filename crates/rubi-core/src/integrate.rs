@@ -186,9 +186,11 @@ pub fn rubi_integrate_with(f: &Basic, x: &Basic, options: Options) -> R<(Basic, 
     // only when its result is not clean, in what is left of the time (the
     // first run gets half of it)
     let started = std::time::Instant::now();
-    // RUBI_BACKTRACK_ONLY=1: backtracking from the start (an A/B switch)
-    static ONLY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if options.backtrack && *ONLY.get_or_init(|| std::env::var("RUBI_BACKTRACK_ONLY").is_ok()) {
+    // backtracking from the start unless RUBI_FIRST_RULE_FIRST=1 (Rubi's
+    // semantics first, then backtracking: 24 fewer correct of 704 on the
+    // 2026-11-30 A/B scorecard, the backtracking left with half of the time)
+    static FIRST: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if options.backtrack && !*FIRST.get_or_init(|| std::env::var("RUBI_FIRST_RULE_FIRST").is_ok()) {
         let (result, trace) = run_once(&f, &xc, &options, true, options.time_limit);
         let result = result?;
         let result = match back {

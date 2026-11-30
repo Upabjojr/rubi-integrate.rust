@@ -13,6 +13,8 @@
 //! it), `wrong` (the derivative of the result differs from the integrand at a
 //! random point), `unverified` (no reliable numeric value), or `correct`;
 //! a correct result is also `optimal` when its leaf count is at most Rubi's.
+//! A result with `Unintegrable`/`CannotIntegrate` is correct when Rubi's has
+//! them too and the two agree (see `agrees_given_up`).
 //! `--stride K` takes every K-th case (a sample of the whole suite);
 //! `--first-rule` keeps the result of the first applicable rule, as Rubi
 //! does (the default backtracks when a result is not clean; see
@@ -115,6 +117,61 @@ fn vanishes(d: &Basic, f: &Basic) -> Option<bool> {
     decided
 }
 
+/// The give-up markers `Unintegrable[u, v]` and `CannotIntegrate[u, v]` of
+/// `e` (an `Int` left over is no marker: `None`).
+fn markers(e: &Basic, out: &mut Vec<Basic>) -> Option<()> {
+    match rubi_core::expr::undefined_name(e) {
+        Some("Unintegrable" | "CannotIntegrate") if e.args().len() == 2 => {
+            if !out.contains(e) {
+                out.push(e.clone());
+            }
+            Some(())
+        }
+        Some("Int") => None,
+        _ => e.args().iter().try_for_each(|a| markers(a, out)),
+    }
+}
+
+/// A result `r` with give-up markers agrees with Rubi's `e`, which has
+/// them too: the markers of the same integrand (`u dv/dx`) become one
+/// symbol, whose coefficient in `r - e` vanishes, and what is left of `r - e`
+/// has a vanishing derivative.
+fn agrees_given_up(r: &Basic, e: &Basic, x: &Basic) -> Option<bool> {
+    use sympy_extras_core::core::subs::subs;
+    let mut found = Vec::new();
+    markers(r, &mut found)?;
+    markers(e, &mut found)?;
+    let integrand = |m: &Basic| -> Option<Basic> {
+        let (u, v) = (&m.args()[0], &m.args()[1]);
+        sympy_extras_core::core::mul::mul(&[u.clone(), derivative(v, x).ok()?]).ok()
+    };
+    let mut groups: Vec<(Basic, Basic)> = Vec::new(); // (integrand, symbol)
+    let mut d = sub(r, e).ok()?;
+    for m in &found {
+        let k = integrand(m)?;
+        let symbol = match groups.iter().find(|(g, _)| sub(&k, g).ok().and_then(|z| vanishes(&z, g)) == Some(true)) {
+            Some((_, s)) => s.clone(),
+            None => {
+                let s = rubi_integrate::sym(&format!("given_up_{}", groups.len()));
+                groups.push((k, s.clone()));
+                s
+            }
+        };
+        d = subs(&d, m, &symbol).ok()?;
+    }
+    let one = Basic::one();
+    for (_, s) in &groups {
+        if vanishes(&derivative(&d, s).ok()?, &one)? == false {
+            return Some(false);
+        }
+    }
+    let mut rest = d;
+    for (_, s) in &groups {
+        rest = subs(&rest, s, &Basic::zero()).ok()?;
+    }
+    vanishes(&derivative(&rest, x).ok()?, &one)
+}
+
 /// The CPU time of this thread, in seconds (Linux `/proc/thread-self/stat`,
 /// clock ticks of 10 ms); `None` elsewhere.
 fn thread_cpu() -> Option<f64> {
@@ -161,6 +218,14 @@ fn run(case: &Case, limit: f64) -> Outcome {
     };
     let shown = sstr(&r);
     if !is_clean(&r) {
+        // Rubi gives up too: the same give-up markers are a correct result
+        if let Some(e) = expected.as_ref().filter(|e| !is_clean(e)) {
+            let check = sympy_extras_core::timeout::attempt_within(Some(limit), || Ok(agrees_given_up(&r, e, &x)));
+            if let Ok(Some(Some(true))) = check {
+                let optimal = leaf_count(&r) <= leaf_count(e);
+                return Outcome { class: Class::Correct, optimal, result: shown };
+            }
+        }
         return Outcome { class: Class::Unevaluated, optimal: false, result: shown };
     }
     // d/dx r - f at two random points (within the time limit too)

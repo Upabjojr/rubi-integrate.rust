@@ -29,7 +29,7 @@ use sympy_extras_core::numbers::gcd as int_gcd;
 use sympy_extras_core::numbers::lcm as int_lcm;
 use sympy_extras_core::numbers::numer;
 use sympy_extras_core::polys::polytools::Poly;
-use sympy_extras_core::polys::rationaltools::together as core_together;
+use crate::utils::utility_functions::core_together;
 use sympy_extras_core::simplify::simplify::Options;
 use sympy_extras_core::simplify::simplify::simplify as core_simplify;
 

@@ -29,7 +29,6 @@ use sympy_extras_core::numbers::gcd as int_gcd;
 use sympy_extras_core::numbers::lcm as int_lcm;
 use sympy_extras_core::numbers::numer;
 use sympy_extras_core::polys::polytools::Poly;
-use sympy_extras_core::polys::rationaltools::together as core_together;
 use sympy_extras_core::simplify::simplify::Options;
 use sympy_extras_core::simplify::simplify::simplify as core_simplify;
 
@@ -176,6 +175,41 @@ pub fn simplify_expr(u: &Basic) -> R<Basic> {
     Ok(core_simplify(u, &Options::default())?)
 }
 
+// ---- Gaussian coefficients: sympy-extras-core's polynomial domains have no
+// ZZ_I yet ("the domain ZZ_I of ... is not ported yet"), so `I` is a
+// parameter symbol in the polynomial computations and comes back after
+// (`I` is a constant: degrees, coefficients, quotients and partial
+// fractions in `x` are the same, only not reduced by `I^2 = -1`, which the
+// arithmetic does once `I` is back).
+
+fn i_symbol() -> Basic {
+    crate::expr::sym("rubi_I$")
+}
+
+/// `u` with `I` as the parameter symbol.
+pub fn hide_i(u: &Basic) -> R<Basic> {
+    if u.has(&Basic::imaginary_unit()) {
+        Ok(sympy_extras_core::core::subs::subs(u, &Basic::imaginary_unit(), &i_symbol())?)
+    } else {
+        Ok(u.clone())
+    }
+}
+
+/// `u` with `I` back.
+pub fn show_i(u: &Basic) -> R<Basic> {
+    let s = i_symbol();
+    if u.has(&s) {
+        Ok(sympy_extras_core::core::subs::subs(u, &s, &Basic::imaginary_unit())?)
+    } else {
+        Ok(u.clone())
+    }
+}
+
+/// sympy-extras-core's `together`, with Gaussian coefficients.
+pub fn core_together(u: &Basic, deep: bool, fractions: bool) -> R<Basic> {
+    show_i(&sympy_extras_core::polys::rationaltools::together(&hide_i(u)?, deep, fractions)?)
+}
+
 /// The degree of `u` in `x` when `u` is a polynomial in `x`.
 pub fn poly_degree(u: &Basic, x: &Basic) -> R<Option<i64>> {
     if polynomial_like(u, std::slice::from_ref(x), PolynomialKind::Polynomial) != Some(true) {
@@ -185,7 +219,7 @@ pub fn poly_degree(u: &Basic, x: &Basic) -> R<Option<i64>> {
     if !e.has(x) {
         return Ok(Some(0));
     }
-    match Poly::new(&e, std::slice::from_ref(x)) {
+    match Poly::new(&hide_i(&e)?, std::slice::from_ref(x)) {
         Ok(p) => Ok(Some(p.degree(0)?)),
         Err(_) => Ok(None),
     }
@@ -200,8 +234,8 @@ pub fn poly_coefficients(u: &Basic, x: &Basic) -> R<Option<Vec<Basic>>> {
     if !e.has(x) {
         return Ok(Some(vec![e]));
     }
-    let p = Poly::new(&e, std::slice::from_ref(x))?;
-    let mut c = p.all_coeffs()?;
+    let p = Poly::new(&hide_i(&e)?, std::slice::from_ref(x))?;
+    let mut c: Vec<Basic> = p.all_coeffs()?.iter().map(show_i).collect::<R<_>>()?;
     c.reverse();
     Ok(Some(c))
 }
@@ -248,17 +282,17 @@ pub fn full_simplify(a: &[Basic]) -> R<Basic> {
 
 /// `Cancel[u]`.
 pub fn cancel(a: &[Basic]) -> R<Basic> {
-    Ok(sympy_extras_core::polys::polytools::cancel(&a[0], &[])?)
+    show_i(&sympy_extras_core::polys::polytools::cancel(&hide_i(&a[0])?, &[])?)
 }
 
 /// `Factor[u]`.
 pub fn factor(a: &[Basic]) -> R<Basic> {
-    Ok(sympy_extras_core::polys::polytools::factor(&a[0], &[], false, true)?)
+    show_i(&sympy_extras_core::polys::polytools::factor(&hide_i(&a[0])?, &[], false, true)?)
 }
 
 /// `Apart[u, x]`.
 pub fn apart(a: &[Basic]) -> R<Basic> {
-    Ok(sympy_extras_core::polys::partfrac::apart(&a[0], a.get(1), false)?)
+    show_i(&sympy_extras_core::polys::partfrac::apart(&hide_i(&a[0])?, a.get(1), false)?)
 }
 
 /// `Numerator[u]`.
@@ -410,7 +444,7 @@ pub fn rest_args(u: &Basic) -> R<Basic> {
 }
 
 pub fn together_expr(u: &Basic) -> R<Basic> {
-    Ok(sympy_extras_core::polys::rationaltools::together(u, false, true)?)
+    core_together(u, false, true)
 }
 
 pub fn is_polynomial(u: &Basic, x: &Basic) -> R<bool> {
@@ -576,9 +610,9 @@ pub fn polynomial_remainder(a: &[Basic]) -> R<Basic> {
 
 pub fn poly_div(p: &Basic, q: &Basic, x: &Basic) -> R<(Basic, Basic)> {
     let gens = std::slice::from_ref(x);
-    let (pp, qq) = (Poly::new(&expand_expr(p)?, gens)?, Poly::new(&expand_expr(q)?, gens)?);
+    let (pp, qq) = (Poly::new(&hide_i(&expand_expr(p)?)?, gens)?, Poly::new(&hide_i(&expand_expr(q)?)?, gens)?);
     let (quo, rem) = pp.div(&qq)?;
-    Ok((quo.as_expr()?, rem.as_expr()?))
+    Ok((show_i(&quo.as_expr()?)?, show_i(&rem.as_expr()?)?))
 }
 
 pub fn is_pos(u: &Basic) -> R<bool> {
@@ -985,8 +1019,8 @@ pub fn lt_decided(u: &Basic, v: &Basic) -> R<bool> {
 
 /// `Discriminant[p, x]`.
 pub fn discriminant(a: &[Basic]) -> R<Basic> {
-    Ok(sympy_extras_core::polys::polytools::discriminant_expr(
-        &crate::utils::expand_expr(&a[0])?,
+    show_i(&sympy_extras_core::polys::polytools::discriminant_expr(
+        &hide_i(&crate::utils::expand_expr(&a[0])?)?,
         std::slice::from_ref(&a[1]),
     )?)
 }
@@ -1867,7 +1901,7 @@ pub fn power_of_linear_q(a: &[Basic]) -> R<Basic> {
         return Ok(tru());
     }
     if rational(&m).is_some_and(|r| r.is_int()) {
-        let f = sympy_extras_core::polys::polytools::sqf(&w, &[], false)?;
+        let f = show_i(&sympy_extras_core::polys::polytools::sqf(&hide_i(&w)?, &[], false)?)?;
         let (base, n) = power_parts(&f).unwrap_or((f.clone(), Basic::one()));
         let base = super::rubi_utils::nonfree_factors(&[base, x.clone()])?;
         return Ok(boolean(is_free(&n, x) && poly_degree(&base, x)? == Some(1)));
@@ -2125,7 +2159,7 @@ fn function_of_linear_aux(u: &Basic, st: LinearState, x: &Basic, flag: bool) -> 
         let (c0, c1) = (coeff(u, x, 0)?, coeff(u, x, 1)?);
         let Some((a, b)) = st else { return Ok(Some(Some((c0, c1)))) };
         // CommonFactors[{b, c1}]: their sympy-extras-core gcd and b over it
-        let g = sympy_extras_core::polys::polytools::gcd_expr(&b, &c1, &[])?;
+        let g = show_i(&sympy_extras_core::polys::polytools::gcd_expr(&hide_i(&b)?, &hide_i(&c1)?, &[])?)?;
         let b_rest = div(&b, &g)?;
         if is_zero(&c0)? && !flag {
             return Ok(Some(Some((Basic::zero(), g))));
