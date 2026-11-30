@@ -440,6 +440,28 @@ pub mod profile {
         MATCHES.fetch_add(n as u64, Ordering::Relaxed);
     }
 
+    static CONSTRAINT_NS: AtomicU64 = AtomicU64::new(0);
+    static CONSTRAINTS: AtomicU64 = AtomicU64::new(0);
+    static CACHED: AtomicU64 = AtomicU64::new(0);
+
+    /// A constraint check of the matcher (`cached`: its value was known).
+    pub(crate) fn add_constraint(t: Duration, cached: bool) {
+        CONSTRAINT_NS.fetch_add(t.as_nanos() as u64, Ordering::Relaxed);
+        CONSTRAINTS.fetch_add(1, Ordering::Relaxed);
+        if cached {
+            CACHED.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// `(time in constraint checks, checks, of which cached)` so far.
+    pub fn constraint_totals() -> (Duration, u64, u64) {
+        (
+            Duration::from_nanos(CONSTRAINT_NS.load(Ordering::Relaxed)),
+            CONSTRAINTS.load(Ordering::Relaxed),
+            CACHED.load(Ordering::Relaxed),
+        )
+    }
+
     pub(crate) fn add_convert(t: Duration) {
         CONVERT_NS.fetch_add(t.as_nanos() as u64, Ordering::Relaxed);
     }

@@ -71,6 +71,18 @@ impl Rule {
                 let vars = c.vars;
                 let check = c.check;
                 let constraint = CustomConstraint::new(vars.iter().copied(), move |args: &[&Replacement]| {
+                    let started = crate::integrate::profile::enabled().then(std::time::Instant::now);
+                    // the matcher meets the same bindings in many partial
+                    // matches: a check (a pure function of them) runs once;
+                    // the key is the matcher's own bindings, so that a known
+                    // value costs no conversion to Basic
+                    let key = (check as usize, args.iter().map(|r| (*r).clone()).collect::<Vec<Replacement>>());
+                    if let Some(known) = constraint_cache::get(&key) {
+                        if let Some(t) = started {
+                            crate::integrate::profile::add_constraint(t.elapsed(), true);
+                        }
+                        return known;
+                    }
                     let mut values = Vec::with_capacity(args.len());
                     for value in args {
                         match from_replacement(value) {
@@ -78,14 +90,8 @@ impl Rule {
                             Err(_) => return false,
                         }
                     }
-                    // the matcher meets the same bindings in many partial
-                    // matches: a check (a pure function of them) runs once
-                    let key = (check as usize, values);
-                    if let Some(known) = constraint_cache::get(&key) {
-                        return known;
-                    }
                     let mut binds = Binds::default();
-                    for (name, v) in vars.iter().zip(&key.1) {
+                    for (name, v) in vars.iter().zip(&values) {
                         binds.0.insert(name.to_string(), v.clone());
                     }
                     // an error (an unported utility, a math error) or a panic refuses the rule
@@ -95,6 +101,9 @@ impl Rule {
                     // a check cut short by the time limit is not its value
                     if sympy_extras_core::timeout::check().is_ok() {
                         constraint_cache::put(key, ok);
+                    }
+                    if let Some(t) = started {
+                        crate::integrate::profile::add_constraint(t.elapsed(), false);
                     }
                     ok
                 })
@@ -118,9 +127,9 @@ pub mod constraint_cache {
     use std::cell::RefCell;
     use std::collections::HashMap;
 
-    use sympy_extras_core::core::basic::Basic;
+    use omnimatch::Replacement;
 
-    type Key = (usize, Vec<Basic>);
+    type Key = (usize, Vec<Replacement>);
 
     thread_local! {
         static CACHE: RefCell<HashMap<Key, bool>> = RefCell::new(HashMap::new());

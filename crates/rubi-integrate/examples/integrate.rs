@@ -35,6 +35,8 @@ fn main() {
         if rubi_core::integrate::profile::enabled() {
             let (m, calls, n, c) = rubi_core::integrate::profile::totals();
             println!("  profile: {calls} reduce calls, {n} matches, {m:.2?} matching, {c:.2?} converting, of {:.2?}", t.elapsed());
+            let (ct, cn, cc) = rubi_core::integrate::profile::constraint_totals();
+            println!("  constraints: {cn} checks ({cc} cached), {ct:.2?}");
         }
     }
 }
