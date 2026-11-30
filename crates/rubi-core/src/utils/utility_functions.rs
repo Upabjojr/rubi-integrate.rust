@@ -172,7 +172,25 @@ pub fn expand_expr(u: &Basic) -> R<Basic> {
 }
 
 pub fn simplify_expr(u: &Basic) -> R<Basic> {
-    Ok(core_simplify(u, &Options::default())?)
+    // sympy-extras-core's simplify (trigsimp, fu) dominates the time of the
+    // trig integrands, and the backtracking simplifies the same expressions
+    // again and again: a cache per thread (cleared when it grows large; a
+    // failed or interrupted simplification is not cached)
+    thread_local! {
+        static CACHE: std::cell::RefCell<std::collections::HashMap<Basic, Basic>> = Default::default();
+    }
+    if let Some(v) = CACHE.with(|c| c.borrow().get(u).cloned()) {
+        return Ok(v);
+    }
+    let v = core_simplify(u, &Options::default())?;
+    CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.len() > 20_000 {
+            c.clear();
+        }
+        c.insert(u.clone(), v.clone());
+    });
+    Ok(v)
 }
 
 // ---- Gaussian coefficients: sympy-extras-core's polynomial domains have no

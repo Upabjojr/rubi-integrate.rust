@@ -14,7 +14,9 @@
 //! random point), `unverified` (no reliable numeric value), or `correct`;
 //! a correct result is also `optimal` when its leaf count is at most Rubi's.
 //! A result with `Unintegrable`/`CannotIntegrate` is correct when Rubi's has
-//! them too and the two agree (see `agrees_given_up`).
+//! them too and the two agree (see `agrees_given_up`). A result with no
+//! reliable numeric value is correct when it is Rubi's up to a constant or
+//! its derivative simplifies to the integrand.
 //! `--stride K` takes every K-th case (a sample of the whole suite);
 //! `--first-rule` keeps the result of the first applicable rule, as Rubi
 //! does (the default backtracks when a result is not clean; see
@@ -233,11 +235,27 @@ fn run(case: &Case, limit: f64) -> Outcome {
         let d = sub(&derivative(&r, &x)?, &f)?;
         Ok(vanishes(&d, &f))
     });
-    let class = match check {
+    let mut class = match check {
         Ok(Some(Some(true))) => Class::Correct,
         Ok(Some(Some(false))) => Class::Wrong,
         _ => Class::Unverified,
     };
+    if class == Class::Unverified {
+        // no reliable numeric value (hypergeometric functions, ...): Rubi's
+        // own result up to a constant, or a derivative simplifying to zero
+        let symbolic = sympy_extras_core::timeout::attempt_within(Some(limit), || {
+            let simplify = |e: &Basic| sympy_extras_core::simplify::simplify::simplify(e, &Default::default());
+            if let Some(e) = &expected {
+                if *e == r || !simplify(&sub(&r, e)?)?.has(&x) {
+                    return Ok(true);
+                }
+            }
+            Ok(simplify(&sub(&derivative(&r, &x)?, &f)?)? == Basic::zero())
+        });
+        if let Ok(Some(true)) = symbolic {
+            class = Class::Correct;
+        }
+    }
     let optimal = class == Class::Correct && expected.is_some_and(|e| leaf_count(&r) <= leaf_count(&e));
     Outcome { class, optimal, result: shown }
 }
