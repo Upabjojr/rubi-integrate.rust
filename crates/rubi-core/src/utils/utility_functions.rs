@@ -168,22 +168,35 @@ pub fn rat_is_negative_or_zero(v: &sympy_extras_core::numbers::Rat) -> bool {
 
 /// Mathematica's `Expand` (products and integer powers; logarithms stay).
 pub fn expand_expr(u: &Basic) -> R<Basic> {
-    Ok(expand_method(u)?)
+    thread_local! {
+        static CACHE: Memo = Default::default();
+    }
+    if u.args().is_empty() {
+        return Ok(u.clone());
+    }
+    memoized(&CACHE, u, |u| Ok(expand_method(u)?))
 }
 
 pub fn simplify_expr(u: &Basic) -> R<Basic> {
-    // sympy-extras-core's simplify (trigsimp, fu) dominates the time of the
-    // trig integrands, and the backtracking simplifies the same expressions
-    // again and again: a cache per thread (cleared when it grows large; a
-    // failed or interrupted simplification is not cached)
     thread_local! {
-        static CACHE: std::cell::RefCell<std::collections::HashMap<Basic, Basic>> = Default::default();
+        static CACHE: Memo = Default::default();
     }
-    if let Some(v) = CACHE.with(|c| c.borrow().get(u).cloned()) {
+    memoized(&CACHE, u, |u| Ok(core_simplify(u, &Options::default())?))
+}
+
+type Memo = std::cell::RefCell<std::collections::HashMap<Basic, Basic>>;
+
+/// `f(u)` through a cache per thread: sympy-extras-core's simplify (trigsimp,
+/// fu), expand and together dominate the time of the rules' conditions,
+/// and the backtracking computes them for the same expressions again and
+/// again. The cache is cleared when it grows large; a failed or
+/// interrupted computation is not cached.
+fn memoized(cache: &'static std::thread::LocalKey<Memo>, u: &Basic, f: impl FnOnce(&Basic) -> R<Basic>) -> R<Basic> {
+    if let Some(v) = cache.with(|c| c.borrow().get(u).cloned()) {
         return Ok(v);
     }
-    let v = core_simplify(u, &Options::default())?;
-    CACHE.with(|c| {
+    let v = f(u)?;
+    cache.with(|c| {
         let mut c = c.borrow_mut();
         if c.len() > 20_000 {
             c.clear();
@@ -225,7 +238,14 @@ pub fn show_i(u: &Basic) -> R<Basic> {
 
 /// sympy-extras-core's `together`, with Gaussian coefficients.
 pub fn core_together(u: &Basic, deep: bool, fractions: bool) -> R<Basic> {
-    show_i(&sympy_extras_core::polys::rationaltools::together(&hide_i(u)?, deep, fractions)?)
+    thread_local! {
+        static CACHE: Memo = Default::default();
+    }
+    let run = |u: &Basic| show_i(&sympy_extras_core::polys::rationaltools::together(&hide_i(u)?, deep, fractions)?);
+    if deep || !fractions || u.args().is_empty() {
+        return run(u);
+    }
+    memoized(&CACHE, u, run)
 }
 
 /// The degree of `u` in `x` when `u` is a polynomial in `x`.
@@ -1693,6 +1713,16 @@ fn subst_for3(v: &Basic, u: &Basic, x: &Basic) -> R<Basic> {
 /// sympy-extras-core's `expand_method` (SymPy's `expand`) also multiplies out
 /// denominators: `1/(a + x)**2` becomes `1/(a**2 + 2*a*x + x**2)`.
 pub fn expand_mma(u: &Basic) -> R<Basic> {
+    thread_local! {
+        static CACHE: Memo = Default::default();
+    }
+    if u.args().is_empty() {
+        return Ok(u.clone());
+    }
+    memoized(&CACHE, u, expand_mma_uncached)
+}
+
+fn expand_mma_uncached(u: &Basic) -> R<Basic> {
     use sympy_extras_core::core::function::{expand_mul, expand_multinomial};
     if u.is_add() {
         let ts: Vec<Basic> = u.args().iter().map(expand_mma).collect::<R<_>>()?;
