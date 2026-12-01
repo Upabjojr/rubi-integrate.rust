@@ -1843,7 +1843,7 @@ pub fn power_of_linear_match_q(a: &[Basic]) -> R<Basic> {
 /// `(a + b*x)^m`, via sympy-extras-core's square-free factorization.
 pub fn normalize_power_of_linear(a: &[Basic]) -> R<Basic> {
     let (u, x) = (&a[0], &a[1]);
-    let v = show_i(&sympy_extras_core::polys::polytools::sqf(&hide_i(u)?, &[], false)?)?;
+    let v = show_consts(&sympy_extras_core::polys::polytools::sqf(&hide_consts(u)?, &[], false)?)?;
     if v.is_pow() && is_free(&v.args()[1], x) && truth(&linear_q(&[v.args()[0].clone(), x.clone()])?) {
         return Ok(pow(&expand_to_sum(&[v.args()[0].clone(), x.clone()])?, &v.args()[1])?);
     }
@@ -1917,7 +1917,7 @@ pub fn pseudo_binomial_pair_q(a: &[Basic]) -> R<Basic> {
 /// `gcd_expr` of `u` and `v` (Mathematica's `PolynomialGCD` over all their
 /// symbols).
 pub fn poly_gcd(a: &[Basic]) -> R<Basic> {
-    let g = show_i(&sympy_extras_core::polys::polytools::gcd_expr(&hide_i(&a[0])?, &hide_i(&a[1])?, &[])?)?;
+    let g = show_consts(&sympy_extras_core::polys::polytools::gcd_expr(&hide_consts(&a[0])?, &hide_consts(&a[1])?, &[])?)?;
     // the content as a factor (sympy-extras-core's `factor_terms`)
     let g = sympy_extras_core::core::exprtools::factor_terms(&g, false, false, false, false)?;
     nonfree_factors(&[g, a[2].clone()])
@@ -2847,7 +2847,7 @@ fn apart_in(u: &Basic, v: &Basic) -> R<Basic> {
     if is_free(&d, v) {
         return Ok(u.clone());
     }
-    show_i(&sympy_extras_core::polys::partfrac::apart(&hide_i(u)?, Some(v), false)?)
+    show_consts(&sympy_extras_core::polys::partfrac::apart(&hide_consts(u)?, Some(v), false)?)
 }
 
 /// The kernels of `u` containing `x`: `x` itself and the applications of

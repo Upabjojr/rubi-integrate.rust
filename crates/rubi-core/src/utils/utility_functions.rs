@@ -212,34 +212,83 @@ fn memoized(cache: &'static std::thread::LocalKey<Memo>, u: &Basic, f: impl FnOn
     Ok(v)
 }
 
-// ---- Gaussian coefficients: sympy-extras-core's polynomial domains have no
-// ZZ_I yet ("the domain ZZ_I of ... is not ported yet"), so `I` is a
-// parameter symbol in the polynomial computations and comes back after
-// (`I` is a constant: degrees, coefficients, quotients and partial
-// fractions in `x` are the same, only not reduced by `I^2 = -1`, which the
-// arithmetic does once `I` is back).
+// ---- Constants in polynomial computations: sympy-extras-core's polynomial
+// domains have no ZZ_I ("the domain ZZ_I of ... is not ported yet") nor
+// EX ("the domain of ... (EX) is not ported yet"), so `I`, `pi`, `E`,
+// `sqrt(2)`, `log(3)` ... are parameter symbols in the polynomial
+// computations and come back after (they are constants: degrees,
+// coefficients, quotients and partial fractions in `x` are the same, only
+// not reduced by their relations such as `I^2 = -1`, which the arithmetic
+// does once they are back). Before, `e + f x + pi/4` was no linear
+// function of `x` and `a + I b x` no polynomial.
 
-fn i_symbol() -> Basic {
-    crate::expr::sym("rubi_I$")
+thread_local! {
+    /// The constants hidden so far and their symbols.
+    static HIDDEN: std::cell::RefCell<Vec<(Basic, Basic)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// `u` with `I` as the parameter symbol.
-pub fn hide_i(u: &Basic) -> R<Basic> {
-    if u.has(&Basic::imaginary_unit()) {
-        Ok(sympy_extras_core::core::subs::subs(u, &Basic::imaginary_unit(), &i_symbol())?)
-    } else {
-        Ok(u.clone())
+/// The largest irrational constants of `u` (none inside another): the
+/// subexpressions with no symbols which are no rational numbers, atoms
+/// (`pi`, `E`, `I`) or applications (`sqrt(2)`, `log(3)`), not sums or
+/// products. Returns whether `u` has symbols (one pass, bottom up).
+fn constants_of(u: &Basic, out: &mut Vec<Basic>) -> bool {
+    if let Head::Symbol(_) | Head::Dummy(..) = u.head() {
+        return true;
     }
+    let mut inner: Vec<Basic> = Vec::new();
+    let mut symbolic = false;
+    for a in u.args() {
+        symbolic |= constants_of(a, &mut inner);
+    }
+    let atomic = u.args().is_empty() || !matches!(u.head(), Head::Add | Head::Mul);
+    let candidate = !symbolic
+        && atomic
+        && u.as_rational().is_none()
+        && !matches!(u.head(), Head::BooleanTrue | Head::BooleanFalse | Head::Tuple);
+    if candidate {
+        if !out.contains(u) {
+            out.push(u.clone());
+        }
+    } else {
+        for c in inner {
+            if !out.contains(&c) {
+                out.push(c);
+            }
+        }
+    }
+    symbolic
 }
 
-/// `u` with `I` back.
-pub fn show_i(u: &Basic) -> R<Basic> {
-    let s = i_symbol();
-    if u.has(&s) {
-        Ok(sympy_extras_core::core::subs::subs(u, &s, &Basic::imaginary_unit())?)
-    } else {
-        Ok(u.clone())
+/// `u` with its irrational constants as parameter symbols.
+pub fn hide_consts(u: &Basic) -> R<Basic> {
+    let mut found = Vec::new();
+    constants_of(u, &mut found);
+    let mut v = u.clone();
+    for c in found {
+        let s = HIDDEN.with(|h| {
+            let mut h = h.borrow_mut();
+            if let Some((_, s)) = h.iter().find(|(k, _)| *k == c) {
+                return s.clone();
+            }
+            let s = crate::expr::sym(&format!("rubi_const{}$", h.len()));
+            h.push((c.clone(), s.clone()));
+            s
+        });
+        v = sympy_extras_core::core::subs::subs(&v, &c, &s)?;
     }
+    Ok(v)
+}
+
+/// `u` with the constants of [`hide_consts`] back.
+pub fn show_consts(u: &Basic) -> R<Basic> {
+    let symbols = u.free_symbols();
+    let back: Vec<(Basic, Basic)> =
+        HIDDEN.with(|h| h.borrow().iter().filter(|(_, s)| symbols.contains(s)).cloned().collect());
+    let mut v = u.clone();
+    for (c, s) in back {
+        v = sympy_extras_core::core::subs::subs(&v, &s, &c)?;
+    }
+    Ok(v)
 }
 
 /// sympy-extras-core's `together`, with Gaussian coefficients.
@@ -247,7 +296,7 @@ pub fn core_together(u: &Basic, deep: bool, fractions: bool) -> R<Basic> {
     thread_local! {
         static CACHE: Memo = Default::default();
     }
-    let run = |u: &Basic| show_i(&sympy_extras_core::polys::rationaltools::together(&hide_i(u)?, deep, fractions)?);
+    let run = |u: &Basic| show_consts(&sympy_extras_core::polys::rationaltools::together(&hide_consts(u)?, deep, fractions)?);
     if deep || !fractions || u.args().is_empty() {
         return run(u);
     }
@@ -263,7 +312,7 @@ pub fn poly_degree(u: &Basic, x: &Basic) -> R<Option<i64>> {
     if !e.has(x) {
         return Ok(Some(0));
     }
-    match Poly::new(&hide_i(&e)?, std::slice::from_ref(x)) {
+    match Poly::new(&hide_consts(&e)?, std::slice::from_ref(x)) {
         Ok(p) => Ok(Some(p.degree(0)?)),
         Err(_) => Ok(None),
     }
@@ -278,8 +327,8 @@ pub fn poly_coefficients(u: &Basic, x: &Basic) -> R<Option<Vec<Basic>>> {
     if !e.has(x) {
         return Ok(Some(vec![e]));
     }
-    let p = Poly::new(&hide_i(&e)?, std::slice::from_ref(x))?;
-    let mut c: Vec<Basic> = p.all_coeffs()?.iter().map(show_i).collect::<R<_>>()?;
+    let p = Poly::new(&hide_consts(&e)?, std::slice::from_ref(x))?;
+    let mut c: Vec<Basic> = p.all_coeffs()?.iter().map(show_consts).collect::<R<_>>()?;
     c.reverse();
     Ok(Some(c))
 }
@@ -326,17 +375,17 @@ pub fn full_simplify(a: &[Basic]) -> R<Basic> {
 
 /// `Cancel[u]`.
 pub fn cancel(a: &[Basic]) -> R<Basic> {
-    show_i(&sympy_extras_core::polys::polytools::cancel(&hide_i(&a[0])?, &[])?)
+    show_consts(&sympy_extras_core::polys::polytools::cancel(&hide_consts(&a[0])?, &[])?)
 }
 
 /// `Factor[u]`.
 pub fn factor(a: &[Basic]) -> R<Basic> {
-    show_i(&sympy_extras_core::polys::polytools::factor(&hide_i(&a[0])?, &[], false, true)?)
+    show_consts(&sympy_extras_core::polys::polytools::factor(&hide_consts(&a[0])?, &[], false, true)?)
 }
 
 /// `Apart[u, x]`.
 pub fn apart(a: &[Basic]) -> R<Basic> {
-    show_i(&sympy_extras_core::polys::partfrac::apart(&hide_i(&a[0])?, a.get(1), false)?)
+    show_consts(&sympy_extras_core::polys::partfrac::apart(&hide_consts(&a[0])?, a.get(1), false)?)
 }
 
 /// `Numerator[u]`.
@@ -654,9 +703,9 @@ pub fn polynomial_remainder(a: &[Basic]) -> R<Basic> {
 
 pub fn poly_div(p: &Basic, q: &Basic, x: &Basic) -> R<(Basic, Basic)> {
     let gens = std::slice::from_ref(x);
-    let (pp, qq) = (Poly::new(&hide_i(&expand_expr(p)?)?, gens)?, Poly::new(&hide_i(&expand_expr(q)?)?, gens)?);
+    let (pp, qq) = (Poly::new(&hide_consts(&expand_expr(p)?)?, gens)?, Poly::new(&hide_consts(&expand_expr(q)?)?, gens)?);
     let (quo, rem) = pp.div(&qq)?;
-    Ok((show_i(&quo.as_expr()?)?, show_i(&rem.as_expr()?)?))
+    Ok((show_consts(&quo.as_expr()?)?, show_consts(&rem.as_expr()?)?))
 }
 
 pub fn is_pos(u: &Basic) -> R<bool> {
@@ -1063,8 +1112,8 @@ pub fn lt_decided(u: &Basic, v: &Basic) -> R<bool> {
 
 /// `Discriminant[p, x]`.
 pub fn discriminant(a: &[Basic]) -> R<Basic> {
-    show_i(&sympy_extras_core::polys::polytools::discriminant_expr(
-        &hide_i(&crate::utils::expand_expr(&a[0])?)?,
+    show_consts(&sympy_extras_core::polys::polytools::discriminant_expr(
+        &hide_consts(&crate::utils::expand_expr(&a[0])?)?,
         std::slice::from_ref(&a[1]),
     )?)
 }
@@ -1965,7 +2014,7 @@ pub fn power_of_linear_q(a: &[Basic]) -> R<Basic> {
         return Ok(tru());
     }
     if rational(&m).is_some_and(|r| r.is_int()) {
-        let f = show_i(&sympy_extras_core::polys::polytools::sqf(&hide_i(&w)?, &[], false)?)?;
+        let f = show_consts(&sympy_extras_core::polys::polytools::sqf(&hide_consts(&w)?, &[], false)?)?;
         let (base, n) = power_parts(&f).unwrap_or((f.clone(), Basic::one()));
         let base = super::rubi_utils::nonfree_factors(&[base, x.clone()])?;
         return Ok(boolean(is_free(&n, x) && poly_degree(&base, x)? == Some(1)));
@@ -2223,7 +2272,7 @@ fn function_of_linear_aux(u: &Basic, st: LinearState, x: &Basic, flag: bool) -> 
         let (c0, c1) = (coeff(u, x, 0)?, coeff(u, x, 1)?);
         let Some((a, b)) = st else { return Ok(Some(Some((c0, c1)))) };
         // CommonFactors[{b, c1}]: their sympy-extras-core gcd and b over it
-        let g = show_i(&sympy_extras_core::polys::polytools::gcd_expr(&hide_i(&b)?, &hide_i(&c1)?, &[])?)?;
+        let g = show_consts(&sympy_extras_core::polys::polytools::gcd_expr(&hide_consts(&b)?, &hide_consts(&c1)?, &[])?)?;
         let b_rest = div(&b, &g)?;
         if is_zero(&c0)? && !flag {
             return Ok(Some(Some((Basic::zero(), g))));
