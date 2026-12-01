@@ -223,7 +223,10 @@ pub fn to_expr(e: &Basic) -> R<Expr> {
     let ops = |args: &[Basic]| -> R<Vec<Expr>> { args.iter().map(to_expr).collect() };
     Ok(match e.head() {
         Head::Add => op("Plus", ops(e.args())?),
-        Head::Mul => op("Times", ops(e.args())?),
+        Head::Mul => match merged_powers(e)? {
+            Some(m) => to_expr(&m)?,
+            None => op("Times", ops(e.args())?),
+        },
         Head::Pow => match reciprocal_power(e) {
             // Mathematica's form of a negative integer power of a trig or
             // hyperbolic function: Sin[u]^-n is Csc[u]^n
@@ -260,6 +263,43 @@ pub fn to_expr(e: &Basic) -> R<Expr> {
         _ if e.args().is_empty() => Expr::atom(atom_name(e)?),
         other => return Err(RubiError::Type(format!("no omnimatch form for {other:?}"))),
     })
+}
+
+/// Mathematica's `Times` adds the exponents of equal bases (`x^(2 p) x^-4`
+/// is `x^(2 p - 4)`), SymPy's `Mul` only numeric ones: the product with the
+/// factors of each (non-numeric) base merged, `None` when there are none to
+/// merge.
+fn merged_powers(e: &Basic) -> R<Option<Basic>> {
+    let split = |f: &Basic| -> (Basic, Basic) {
+        if f.is_pow() {
+            (f.args()[0].clone(), f.args()[1].clone())
+        } else {
+            (f.clone(), Basic::one())
+        }
+    };
+    let mut groups: Vec<(Basic, Vec<Basic>)> = Vec::new();
+    for f in e.args() {
+        let (base, exponent) = split(f);
+        match groups.iter_mut().find(|(b, _)| *b == base) {
+            Some((_, exponents)) if !base.is_number_class() => exponents.push(exponent),
+            _ => groups.push((base, vec![exponent])),
+        }
+    }
+    if groups.len() == e.args().len() {
+        return Ok(None);
+    }
+    let factors: Vec<Basic> = groups
+        .into_iter()
+        .map(|(b, es)| if es.len() == 1 && es[0] == Basic::one() { Ok(b) } else { Ok(pow(&b, &add(&es)?)?) })
+        .collect::<R<_>>()?;
+    let m = mul(&factors)?;
+    // a product SymPy splits again (a power of a product) is left as it is
+    Ok(if m.is_mul() && merged_dup(&m) { None } else { Some(m) })
+}
+
+fn merged_dup(m: &Basic) -> bool {
+    let bases: Vec<Basic> = m.args().iter().map(|f| if f.is_pow() { f.args()[0].clone() } else { f.clone() }).collect();
+    bases.iter().enumerate().any(|(i, b)| !b.is_number_class() && bases[..i].contains(b))
 }
 
 /// The operation `name(operands)` (raw: no one-identity collapse).
