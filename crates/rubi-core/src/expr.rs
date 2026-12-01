@@ -225,7 +225,10 @@ pub fn to_expr(e: &Basic) -> R<Expr> {
         Head::Add => op("Plus", ops(e.args())?),
         Head::Mul => match merged_powers(e)? {
             Some(m) => to_expr(&m)?,
-            None => op("Times", ops(e.args())?),
+            None => match trig_ratios(e)? {
+                Some(m) => to_expr(&m)?,
+                None => op("Times", ops(e.args())?),
+            },
         },
         Head::Pow => match reciprocal_power(e) {
             // Mathematica's form of a negative integer power of a trig or
@@ -295,6 +298,95 @@ fn merged_powers(e: &Basic) -> R<Option<Basic>> {
     let m = mul(&factors)?;
     // a product SymPy splits again (a power of a product) is left as it is
     Ok(if m.is_mul() && merged_dup(&m) { None } else { Some(m) })
+}
+
+/// Mathematica's `Times` writes the integer powers of the trig (and of the
+/// hyperbolic) functions of one argument as a power of `Tan` (or `Cot`)
+/// times the rest: `Sin[z]/Cos[z]` is `Tan[z]`, `Cos[z] Csc[z]` is `Cot[z]`,
+/// `Sin[z]^2 Sec[z]` is `Sin[z] Tan[z]`, `Cosh[z] Csch[z]` is `Coth[z]`;
+/// SymPy's `Mul` keeps the factors. The product so rewritten, `None` when
+/// no argument has two such factors.
+fn trig_ratios(e: &Basic) -> R<Option<Basic>> {
+    use Function as F;
+    // (hyperbolic, sin exponent, cos exponent) of one power of a function
+    let unit = |f: &Function| -> Option<(bool, i64, i64)> {
+        Some(match f {
+            F::Sin => (false, 1, 0),
+            F::Cos => (false, 0, 1),
+            F::Tan => (false, 1, -1),
+            F::Cot => (false, -1, 1),
+            F::Sec => (false, 0, -1),
+            F::Csc => (false, -1, 0),
+            F::Sinh => (true, 1, 0),
+            F::Cosh => (true, 0, 1),
+            F::Tanh => (true, 1, -1),
+            F::Coth => (true, -1, 1),
+            F::Sech => (true, 0, -1),
+            F::Csch => (true, -1, 0),
+            _ => return None,
+        })
+    };
+    let part = |f: &Basic| -> Option<(bool, Basic, i64, i64)> {
+        let (base, n) = if f.is_pow() {
+            let n = f.args()[1].as_rational().filter(|r| r.is_int())?;
+            (&f.args()[0], n.to_f64().value() as i64)
+        } else {
+            (f, 1)
+        };
+        let Head::Function(g) = base.head() else { return None };
+        if base.args().len() != 1 {
+            return None;
+        }
+        let (h, s, c) = unit(g)?;
+        Some((h, base.args()[0].clone(), s * n, c * n))
+    };
+    // (hyperbolic, argument, sin exponent, cos exponent, factors)
+    let mut groups: Vec<(bool, Basic, i64, i64, usize)> = Vec::new();
+    let mut rest: Vec<Basic> = Vec::new();
+    for f in e.args() {
+        match part(f) {
+            Some((h, z, s, c)) => match groups.iter_mut().find(|g| g.0 == h && g.1 == z) {
+                Some(g) => {
+                    g.2 += s;
+                    g.3 += c;
+                    g.4 += 1;
+                }
+                None => groups.push((h, z, s, c, 1)),
+            },
+            None => rest.push(f.clone()),
+        }
+    }
+    if groups.iter().all(|g| g.4 < 2) {
+        return Ok(None);
+    }
+    let apply = |f: Function, z: &Basic, n: i64| -> R<Basic> {
+        let g = sympy_extras_core::functions::apply_function(f, std::slice::from_ref(z))?;
+        Ok(pow(&g, &Basic::int(n))?)
+    };
+    for (h, z, s, c, _) in groups {
+        let (sin, cos, tan, cot) = if h { (F::Sinh, F::Cosh, F::Tanh, F::Coth) } else { (F::Sin, F::Cos, F::Tan, F::Cot) };
+        let (mut s, mut c) = (s, c);
+        if s > 0 && c < 0 {
+            let k = s.min(-c);
+            rest.push(apply(tan, &z, k)?);
+            s -= k;
+            c += k;
+        } else if s < 0 && c > 0 {
+            let k = (-s).min(c);
+            rest.push(apply(cot, &z, k)?);
+            s += k;
+            c -= k;
+        }
+        if s != 0 {
+            rest.push(apply(sin, &z, s)?);
+        }
+        if c != 0 {
+            rest.push(apply(cos, &z, c)?);
+        }
+    }
+    let m = mul(&rest)?;
+    // a product which SymPy takes back to the same factors is left alone
+    Ok(if m == *e { None } else { Some(m) })
 }
 
 fn merged_dup(m: &Basic) -> bool {
