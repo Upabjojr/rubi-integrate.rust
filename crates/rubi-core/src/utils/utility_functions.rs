@@ -222,9 +222,17 @@ fn memoized(cache: &'static std::thread::LocalKey<Memo>, u: &Basic, f: impl FnOn
 // does once they are back). Before, `e + f x + pi/4` was no linear
 // function of `x` and `a + I b x` no polynomial.
 
+/// The subexpressions hidden so far, both ways (hash maps: a whole
+/// scorecard hides thousands, and a list searched on every polynomial
+/// computation slowed every integral of a long run down).
+#[derive(Default)]
+struct Hidden {
+    symbol_of: std::collections::HashMap<Basic, Basic>,
+    value_of: std::collections::HashMap<Basic, Basic>,
+}
+
 thread_local! {
-    /// The constants hidden so far and their symbols.
-    static HIDDEN: std::cell::RefCell<Vec<(Basic, Basic)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static HIDDEN: std::cell::RefCell<Hidden> = std::cell::RefCell::new(Hidden::default());
 }
 
 /// The largest irrational constants of `u` (none inside another): the
@@ -260,7 +268,20 @@ fn constants_of(u: &Basic, out: &mut Vec<Basic>) -> bool {
 }
 
 /// `u` with its irrational constants as parameter symbols.
+/// An A/B switch of the environment (read once).
+pub fn switched_off(name: &'static str) -> bool {
+    thread_local! {
+        static SEEN: std::cell::RefCell<std::collections::HashMap<&'static str, bool>> = Default::default();
+    }
+    SEEN.with(|m| *m.borrow_mut().entry(name).or_insert_with(|| std::env::var(name).is_ok()))
+}
+
 pub fn hide_consts(u: &Basic) -> R<Basic> {
+    if switched_off("RUBI_NO_HIDE") {
+        // the Gaussian workaround alone, as before
+        let i = Basic::imaginary_unit();
+        return if u.has(&i) { Ok(sympy_extras_core::core::subs::subs(u, &i, &hidden_symbol(&i))?) } else { Ok(u.clone()) };
+    }
     let mut found = Vec::new();
     constants_of(u, &mut found);
     let mut v = u.clone();
@@ -274,11 +295,12 @@ pub fn hide_consts(u: &Basic) -> R<Basic> {
 fn hidden_symbol(c: &Basic) -> Basic {
     HIDDEN.with(|h| {
         let mut h = h.borrow_mut();
-        if let Some((_, s)) = h.iter().find(|(k, _)| k == c) {
+        if let Some(s) = h.symbol_of.get(c) {
             return s.clone();
         }
-        let s = crate::expr::sym(&format!("rubi_const{}$", h.len()));
-        h.push((c.clone(), s.clone()));
+        let s = crate::expr::sym(&format!("rubi_const{}$", h.symbol_of.len()));
+        h.symbol_of.insert(c.clone(), s.clone());
+        h.value_of.insert(s.clone(), c.clone());
         s
     })
 }
@@ -307,6 +329,9 @@ fn opaque_of(u: &Basic, x: &Basic, out: &mut Vec<Basic>) {
 /// `u` with its non-polynomial coefficients in `x` (see [`opaque_of`]) as
 /// parameter symbols; [`show_consts`] puts them back.
 pub fn hide_for(u: &Basic, x: &Basic) -> R<Basic> {
+    if switched_off("RUBI_NO_HIDE_FOR") {
+        return hide_consts(u);
+    }
     let mut found = Vec::new();
     opaque_of(u, x, &mut found);
     let mut v = u.clone();
@@ -318,9 +343,13 @@ pub fn hide_for(u: &Basic, x: &Basic) -> R<Basic> {
 
 /// `u` with the constants of [`hide_consts`] back.
 pub fn show_consts(u: &Basic) -> R<Basic> {
-    let symbols = u.free_symbols();
-    let back: Vec<(Basic, Basic)> =
-        HIDDEN.with(|h| h.borrow().iter().filter(|(_, s)| symbols.contains(s)).cloned().collect());
+    let back: Vec<(Basic, Basic)> = HIDDEN.with(|h| {
+        let h = h.borrow();
+        if h.value_of.is_empty() {
+            return Vec::new();
+        }
+        u.free_symbols().into_iter().filter_map(|s| h.value_of.get(&s).map(|c| (c.clone(), s))).collect()
+    });
     let mut v = u.clone();
     for (c, s) in back {
         v = sympy_extras_core::core::subs::subs(&v, &s, &c)?;

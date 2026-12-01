@@ -309,6 +309,9 @@ fn merged_powers(e: &Basic) -> R<Option<Basic>> {
 /// no argument has two such factors.
 fn trig_ratios(e: &Basic) -> R<Option<Basic>> {
     use Function as F;
+    if crate::utils::utility_functions::switched_off("RUBI_NO_TRIG_RATIOS") {
+        return Ok(None);
+    }
     // (hyperbolic, sin exponent, cos exponent) of one power of a function
     let unit = |f: &Function| -> Option<(bool, i64, i64)> {
         Some(match f {
