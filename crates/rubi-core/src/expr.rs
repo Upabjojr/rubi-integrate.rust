@@ -477,6 +477,11 @@ pub fn build(name: &str, args: Vec<Basic>) -> R<Basic> {
         "ArcTan" if args.len() == 2 => {
             sympy_extras_core::functions::apply_function(Function::Atan2, &[args[1].clone(), args[0].clone()])?
         }
+        // Log[b, z] is the logarithm of z to the base b (SymPy's log(z, b))
+        "Log" if args.len() == 2 => {
+            let log = |v: &Basic| sympy_extras_core::functions::apply_function(Function::Log, std::slice::from_ref(v));
+            mul(&[log(&args[1])?, pow(&log(&args[0])?, &Basic::negative_one())?])?
+        }
         "Gamma" if args.len() == 2 => sympy_extras_core::functions::apply_function(Function::UpperGamma, &args)?,
         "Gamma" if args.len() == 3 => {
             let g0 = sympy_extras_core::functions::apply_function(Function::UpperGamma, &[args[0].clone(), args[1].clone()])?;
