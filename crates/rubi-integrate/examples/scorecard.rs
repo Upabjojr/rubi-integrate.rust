@@ -240,12 +240,6 @@ fn run(case: &Case, limit: f64) -> Outcome {
         Ok(Some(Some(false))) => Class::Wrong,
         _ => Class::Unverified,
     };
-    // sympy-extras-core's numeric hyper sums too few terms near |z| = 1 (5
-    // digits at z = 0.84) and still calls the value reliable: no verdict
-    // of `wrong` from a hypergeometric value
-    if class == Class::Wrong && (shown.contains("hyper(") || shown.contains("appellf1(")) {
-        class = Class::Unverified;
-    }
     if class != Class::Correct && expected.as_ref().is_some_and(|e| sstr(e) == shown) {
         class = Class::Correct;
     }

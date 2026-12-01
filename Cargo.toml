@@ -11,7 +11,7 @@ authors = ["Francesco Bonazzi"]
 [workspace.dependencies]
 # pinned: another session edits ../sympy-extras, which would rebuild everything;
 # bump `rev` to take its newer commits
-sympy-extras-core = { git = "file:///home/agentcoder/Documenti/workspace/sympy-extras", rev = "5599f8a" }
+sympy-extras-core = { git = "file:///home/agentcoder/Documenti/workspace/sympy-extras", rev = "8726a7d8" }
 omnimatch = { path = "../omnimatch/rust" }
 rubi-core = { path = "crates/rubi-core" }
 rubi-rules = { path = "crates/rubi-rules" }
