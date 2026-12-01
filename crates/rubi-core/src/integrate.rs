@@ -453,6 +453,30 @@ pub mod profile {
         }
     }
 
+    thread_local! {
+        static BY_RULE: std::cell::RefCell<std::collections::HashMap<String, (Duration, u64)>> = Default::default();
+    }
+
+    /// The time of a computed (not cached) constraint check of a rule.
+    pub(crate) fn add_rule_check(label: &str, t: Duration) {
+        BY_RULE.with(|m| {
+            let mut m = m.borrow_mut();
+            let e = m.entry(label.to_string()).or_default();
+            e.0 += t;
+            e.1 += 1;
+        });
+    }
+
+    /// The `n` rules whose computed constraint checks took longest:
+    /// `(rule, time, checks)`.
+    pub fn slowest_rules(n: usize) -> Vec<(String, Duration, u64)> {
+        let mut v: Vec<(String, Duration, u64)> =
+            BY_RULE.with(|m| m.borrow().iter().map(|(k, (t, c))| (k.clone(), *t, *c)).collect());
+        v.sort_by(|a, b| b.1.cmp(&a.1));
+        v.truncate(n);
+        v
+    }
+
     /// `(time in constraint checks, checks, of which cached)` so far.
     pub fn constraint_totals() -> (Duration, u64, u64) {
         (

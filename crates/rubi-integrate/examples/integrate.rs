@@ -37,6 +37,9 @@ fn main() {
             println!("  profile: {calls} reduce calls, {n} matches, {m:.2?} matching, {c:.2?} converting, of {:.2?}", t.elapsed());
             let (ct, cn, cc) = rubi_core::integrate::profile::constraint_totals();
             println!("  constraints: {cn} checks ({cc} cached), {ct:.2?}");
+            for (rule, t, c) in rubi_core::integrate::profile::slowest_rules(12) {
+                println!("    {t:>10.2?} {c:>6} {rule}");
+            }
         }
     }
 }

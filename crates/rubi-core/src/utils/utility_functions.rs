@@ -110,6 +110,12 @@ pub fn numerically_nonzero(u: &Basic) -> bool {
             .enumerate()
             .map(|(i, s)| (s.clone(), Basic::from_rational(sympy_extras_core::numbers::rat(p + 3 * i as i64, q + i as i64))))
             .collect();
+        // a value in double precision far above the rounding errors of its
+        // terms settles it at once (the reliable evaluation below costs
+        // ~1 ms, and EqQ/NeQ run it thousands of times per integral)
+        if fast::clearly_nonzero(u, &values) {
+            return true;
+        }
         if let Some((re, im)) = sympy_extras_core::numeric::reliable_complex(u, 15, &values) {
             if (re * re + im * im).sqrt() > 1e-9 {
                 return true;
@@ -2593,4 +2599,151 @@ pub fn function_of_square_root_of_quadratic(a: &[Basic]) -> R<Basic> {
     let v = simplify_small(&div(&mul(&[neg(&s)?, body, x.clone()])?, &pow(&r, &int(2))?)?)?;
     let new = simplify_small(&div(&mul(&[int(2), c0.clone(), root])?, &add(&[b0, neg(&s)?, mul(&[int(2), c0, x.clone()])?])?)?)?;
     Ok(list(vec![v, new, int(3)]))
+}
+
+
+/// Double-precision complex values of expressions (for the quick zero
+/// tests of `numerically_nonzero`).
+mod fast {
+    use sympy_extras_core::core::basic::{Basic, Function, Head};
+
+    #[derive(Clone, Copy)]
+    struct C(f64, f64);
+
+    impl C {
+        fn add(self, o: C) -> C {
+            C(self.0 + o.0, self.1 + o.1)
+        }
+        fn mul(self, o: C) -> C {
+            C(self.0 * o.0 - self.1 * o.1, self.0 * o.1 + self.1 * o.0)
+        }
+        fn div(self, o: C) -> C {
+            let d = o.0 * o.0 + o.1 * o.1;
+            C((self.0 * o.0 + self.1 * o.1) / d, (self.1 * o.0 - self.0 * o.1) / d)
+        }
+        fn abs(self) -> f64 {
+            self.0.hypot(self.1)
+        }
+        fn exp(self) -> C {
+            let r = self.0.exp();
+            C(r * self.1.cos(), r * self.1.sin())
+        }
+        /// The principal logarithm.
+        fn ln(self) -> C {
+            C(self.abs().ln(), self.1.atan2(self.0))
+        }
+        fn sin(self) -> C {
+            C(self.0.sin() * self.1.cosh(), self.0.cos() * self.1.sinh())
+        }
+        fn cos(self) -> C {
+            C(self.0.cos() * self.1.cosh(), -self.0.sin() * self.1.sinh())
+        }
+        fn sinh(self) -> C {
+            C(self.0.sinh() * self.1.cos(), self.0.cosh() * self.1.sin())
+        }
+        fn cosh(self) -> C {
+            C(self.0.cosh() * self.1.cos(), self.0.sinh() * self.1.sin())
+        }
+    }
+
+    const ONE: C = C(1.0, 0.0);
+
+    /// The value of `e` and the largest magnitude met in its sums (the
+    /// scale of the rounding errors); `None` for what is not evaluated here.
+    fn eval(e: &Basic, values: &[(Basic, Basic)], scale: &mut f64) -> Option<C> {
+        if let Some(r) = e.as_rational() {
+            return Some(C(r.to_f64().value(), 0.0));
+        }
+        if *e == Basic::pi() {
+            return Some(C(std::f64::consts::PI, 0.0));
+        }
+        if *e == Basic::e() {
+            return Some(C(std::f64::consts::E, 0.0));
+        }
+        if *e == Basic::imaginary_unit() {
+            return Some(C(0.0, 1.0));
+        }
+        if let Head::Symbol(_) = e.head() {
+            let (_, v) = values.iter().find(|(s, _)| s == e)?;
+            return eval(v, values, scale);
+        }
+        let args = e.args();
+        let v = match e.head() {
+            Head::Add => {
+                let mut total = C(0.0, 0.0);
+                for a in args {
+                    let t = eval(a, values, scale)?;
+                    *scale = scale.max(t.abs());
+                    total = total.add(t);
+                }
+                total
+            }
+            Head::Mul => {
+                let mut total = ONE;
+                for a in args {
+                    total = total.mul(eval(a, values, scale)?);
+                }
+                total
+            }
+            Head::Pow => {
+                let b = eval(&args[0], values, scale)?;
+                if let Some(n) = args[1].as_rational().filter(|r| r.is_int()) {
+                    let n: i64 = n.to_f64().value() as i64;
+                    if n.abs() <= 64 {
+                        let mut p = ONE;
+                        for _ in 0..n.abs() {
+                            p = p.mul(b);
+                        }
+                        return Some(if n < 0 { ONE.div(p) } else { p });
+                    }
+                }
+                let x = eval(&args[1], values, scale)?;
+                if b.abs() == 0.0 {
+                    return None;
+                }
+                x.mul(b.ln()).exp()
+            }
+            Head::Function(f) if args.len() == 1 => {
+                let z = eval(&args[0], values, scale)?;
+                match f {
+                    Function::Exp => z.exp(),
+                    Function::Log => {
+                        if z.abs() == 0.0 {
+                            return None;
+                        }
+                        z.ln()
+                    }
+                    Function::Sin => z.sin(),
+                    Function::Cos => z.cos(),
+                    Function::Tan => z.sin().div(z.cos()),
+                    Function::Cot => z.cos().div(z.sin()),
+                    Function::Sec => ONE.div(z.cos()),
+                    Function::Csc => ONE.div(z.sin()),
+                    Function::Sinh => z.sinh(),
+                    Function::Cosh => z.cosh(),
+                    Function::Tanh => z.sinh().div(z.cosh()),
+                    Function::Coth => z.cosh().div(z.sinh()),
+                    Function::Sech => ONE.div(z.cosh()),
+                    Function::Csch => ONE.div(z.sinh()),
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        };
+        Some(v)
+    }
+
+    /// `u` at `values` is far from zero in double precision: its magnitude
+    /// is above `1e-6` of the largest term of its sums (rounding errors
+    /// are ~1e-16 of those) and finite.
+    pub(super) fn clearly_nonzero(u: &Basic, values: &[(Basic, Basic)]) -> bool {
+        let mut scale: f64 = 0.0;
+        match eval(u, values, &mut scale) {
+            Some(v) if v.0.is_finite() && v.1.is_finite() => {
+                let m = v.abs();
+                m > 1e-6 * scale.max(1.0) && m > 1e-9
+            }
+            _ => false,
+        }
+    }
 }

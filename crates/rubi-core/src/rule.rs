@@ -70,6 +70,7 @@ impl Rule {
                 }
                 let vars = c.vars;
                 let check = c.check;
+                let label = format!("{}:[{}]", self.module, self.number);
                 let constraint = CustomConstraint::new(vars.iter().copied(), move |args: &[&Replacement]| {
                     let started = crate::integrate::profile::enabled().then(std::time::Instant::now);
                     // the matcher meets the same bindings in many partial
@@ -104,6 +105,7 @@ impl Rule {
                     }
                     if let Some(t) = started {
                         crate::integrate::profile::add_constraint(t.elapsed(), false);
+                        crate::integrate::profile::add_rule_check(&label, t.elapsed());
                     }
                     ok
                 })
