@@ -1505,6 +1505,16 @@ fn easy_d(u: &Basic, x: &Basic) -> R<bool> {
 /// `DerivativeDivides[y, u, x]`: `u/D[y, x]` when it is free of `x`, else
 /// `False`.
 pub fn derivative_divides(a: &[Basic]) -> R<Basic> {
+    // rule 9.3 #13 and its kin try it on every factor pair of an integrand,
+    // again on every path of the backtracking
+    thread_local! {
+        static CACHE: Memo = Default::default();
+    }
+    let key = Basic::new(Head::Tuple, a.to_vec());
+    memoized(&CACHE, &key, |k| derivative_divides_uncached(k.args()))
+}
+
+fn derivative_divides_uncached(a: &[Basic]) -> R<Basic> {
     let (y, u, x) = (&a[0], &a[1], &a[2]);
     // y = a*x
     if poly_degree(y, x)? == Some(1) && poly_coefficients(y, x)?.map_or(Ok(false), |c| is_zero(&c[0]))? {
