@@ -265,16 +265,53 @@ pub fn hide_consts(u: &Basic) -> R<Basic> {
     constants_of(u, &mut found);
     let mut v = u.clone();
     for c in found {
-        let s = HIDDEN.with(|h| {
-            let mut h = h.borrow_mut();
-            if let Some((_, s)) = h.iter().find(|(k, _)| *k == c) {
-                return s.clone();
-            }
-            let s = crate::expr::sym(&format!("rubi_const{}$", h.len()));
-            h.push((c.clone(), s.clone()));
-            s
-        });
-        v = sympy_extras_core::core::subs::subs(&v, &c, &s)?;
+        v = sympy_extras_core::core::subs::subs(&v, &c, &hidden_symbol(&c))?;
+    }
+    Ok(v)
+}
+
+/// The symbol standing for the hidden subexpression `c`.
+fn hidden_symbol(c: &Basic) -> Basic {
+    HIDDEN.with(|h| {
+        let mut h = h.borrow_mut();
+        if let Some((_, s)) = h.iter().find(|(k, _)| k == c) {
+            return s.clone();
+        }
+        let s = crate::expr::sym(&format!("rubi_const{}$", h.len()));
+        h.push((c.clone(), s.clone()));
+        s
+    })
+}
+
+/// The largest subexpressions of `u` free of `x` which are no polynomials
+/// in their symbols (`log(f)`, `sqrt(d)`, `sin(a)`, `pi`): the
+/// coefficients of a polynomial in `x` which sympy-extras-core's domains
+/// (ZZ, QQ and their polynomial rings) do not hold.
+fn opaque_of(u: &Basic, x: &Basic, out: &mut Vec<Basic>) {
+    let polynomial_node = match u.head() {
+        Head::Add | Head::Mul | Head::Symbol(_) | Head::Dummy(..) => true,
+        Head::Pow => u.args()[1].as_rational().is_some_and(|r| r.is_int() && !rat_negative(r)),
+        _ => u.as_rational().is_some(),
+    };
+    if !polynomial_node && !u.has(x) {
+        if !out.contains(u) {
+            out.push(u.clone());
+        }
+        return;
+    }
+    for a in u.args() {
+        opaque_of(a, x, out);
+    }
+}
+
+/// `u` with its non-polynomial coefficients in `x` (see [`opaque_of`]) as
+/// parameter symbols; [`show_consts`] puts them back.
+pub fn hide_for(u: &Basic, x: &Basic) -> R<Basic> {
+    let mut found = Vec::new();
+    opaque_of(u, x, &mut found);
+    let mut v = u.clone();
+    for c in found {
+        v = sympy_extras_core::core::subs::subs(&v, &c, &hidden_symbol(&c))?;
     }
     Ok(v)
 }
@@ -312,7 +349,7 @@ pub fn poly_degree(u: &Basic, x: &Basic) -> R<Option<i64>> {
     if !e.has(x) {
         return Ok(Some(0));
     }
-    match Poly::new(&hide_consts(&e)?, std::slice::from_ref(x)) {
+    match Poly::new(&hide_for(&e, x)?, std::slice::from_ref(x)) {
         Ok(p) => Ok(Some(p.degree(0)?)),
         Err(_) => Ok(None),
     }
@@ -327,7 +364,7 @@ pub fn poly_coefficients(u: &Basic, x: &Basic) -> R<Option<Vec<Basic>>> {
     if !e.has(x) {
         return Ok(Some(vec![e]));
     }
-    let p = Poly::new(&hide_consts(&e)?, std::slice::from_ref(x))?;
+    let p = Poly::new(&hide_for(&e, x)?, std::slice::from_ref(x))?;
     let mut c: Vec<Basic> = p.all_coeffs()?.iter().map(show_consts).collect::<R<_>>()?;
     c.reverse();
     Ok(Some(c))
@@ -703,7 +740,7 @@ pub fn polynomial_remainder(a: &[Basic]) -> R<Basic> {
 
 pub fn poly_div(p: &Basic, q: &Basic, x: &Basic) -> R<(Basic, Basic)> {
     let gens = std::slice::from_ref(x);
-    let (pp, qq) = (Poly::new(&hide_consts(&expand_expr(p)?)?, gens)?, Poly::new(&hide_consts(&expand_expr(q)?)?, gens)?);
+    let (pp, qq) = (Poly::new(&hide_for(&expand_expr(p)?, x)?, gens)?, Poly::new(&hide_for(&expand_expr(q)?, x)?, gens)?);
     let (quo, rem) = pp.div(&qq)?;
     Ok((show_consts(&quo.as_expr()?)?, show_consts(&rem.as_expr()?)?))
 }
@@ -1113,7 +1150,7 @@ pub fn lt_decided(u: &Basic, v: &Basic) -> R<bool> {
 /// `Discriminant[p, x]`.
 pub fn discriminant(a: &[Basic]) -> R<Basic> {
     show_consts(&sympy_extras_core::polys::polytools::discriminant_expr(
-        &hide_consts(&crate::utils::expand_expr(&a[0])?)?,
+        &hide_for(&crate::utils::expand_expr(&a[0])?, &a[1])?,
         std::slice::from_ref(&a[1]),
     )?)
 }

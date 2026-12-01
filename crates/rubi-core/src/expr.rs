@@ -245,6 +245,7 @@ pub fn to_expr(e: &Basic) -> R<Expr> {
         },
         Head::Function(Function::Exp) => op("Power", vec![Expr::atom("E"), to_expr(&e.args()[0])?]),
         Head::Function(Function::UpperGamma) => op("Gamma", ops(e.args())?),
+        Head::Function(Function::Atan2) => op("ArcTan", vec![to_expr(&e.args()[1])?, to_expr(&e.args()[0])?]),
         Head::Function(f) => match function_name(*f) {
             Some(name) => op(name, ops(e.args())?),
             None => return Err(RubiError::Type(format!("no Mathematica name for {f:?}"))),
@@ -471,6 +472,11 @@ pub fn build(name: &str, args: Vec<Basic>) -> R<Basic> {
         }
         // Gamma[a, z] is the upper incomplete gamma function (sympy-extras-core's
         // uppergamma), Gamma[a, z0, z1] = Gamma[a, z0] - Gamma[a, z1]
+        // Mathematica's ArcTan[x, y] is atan2(y, x) (the one-argument atan
+        // took x alone)
+        "ArcTan" if args.len() == 2 => {
+            sympy_extras_core::functions::apply_function(Function::Atan2, &[args[1].clone(), args[0].clone()])?
+        }
         "Gamma" if args.len() == 2 => sympy_extras_core::functions::apply_function(Function::UpperGamma, &args)?,
         "Gamma" if args.len() == 3 => {
             let g0 = sympy_extras_core::functions::apply_function(Function::UpperGamma, &[args[0].clone(), args[1].clone()])?;
